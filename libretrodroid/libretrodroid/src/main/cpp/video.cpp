@@ -23,6 +23,8 @@
 #include <utility>
 #include <sstream>
 #include <optional>
+#include <cstring>
+#include <algorithm>
 
 #include "log.h"
 
@@ -102,6 +104,61 @@ GLuint createProgram(const char* pVertexSource, const char* pFragmentSource) {
         }
     }
     return program;
+}
+
+// RaineyWrapper: "arriba + mini abajo" (DS/3DS). El nucleo dibuja las dos pantallas apiladas en un
+// solo cuadro; aqui se muestra la mitad de arriba a pantalla completa y la de abajo chica en una esquina.
+// RAINEY_MINI: 0 = apagado, 1 = DS, 2 = 3DS.
+static int gMiniMode = 0;
+
+static void readMiniMode() {
+    const char *e = getenv("RAINEY_MINI");
+    gMiniMode = (e != nullptr && e[0] >= '0' && e[0] <= '2') ? (e[0] - '0') : 0;
+}
+
+/**
+ * v: 6 vertices (x,y) de pantalla del dibujo principal; c: sus 6 coordenadas de textura (x,y).
+ * Deja en c solo la mitad de arriba del cuadro y rellena mv/mt con el cuadrito de la mitad de abajo.
+ * Funciona sin saber hacia donde esta invertida la textura: usa las esquinas de pantalla como guia.
+ */
+static bool buildMini(const float *v, float *c, float *mt, float *mv, float sw, float sh, int mode) {
+    float maxY = -1e9f, minY = 1e9f, minX = 1e9f, maxX = -1e9f;
+    for (int i = 0; i < 6; ++i) {
+        maxX = std::max(maxX, v[2 * i]);
+        minX = std::min(minX, v[2 * i]);
+        maxY = std::max(maxY, v[2 * i + 1]);
+        minY = std::min(minY, v[2 * i + 1]);
+    }
+    if (maxY - minY < 1e-6f || maxX - minX < 1e-6f || sw < 1.0f || sh < 1.0f) return false;
+    float cyTop = 0, cyBot = 0, cxL = 0, cxR = 0;
+    for (int i = 0; i < 6; ++i) {
+        if (std::fabs(v[2 * i + 1] - maxY) < 1e-6f) cyTop = c[2 * i + 1];
+        if (std::fabs(v[2 * i + 1] - minY) < 1e-6f) cyBot = c[2 * i + 1];
+        if (std::fabs(v[2 * i] - minX) < 1e-6f) cxL = c[2 * i];
+        if (std::fabs(v[2 * i] - maxX) < 1e-6f) cxR = c[2 * i];
+    }
+    float cyMid = cyTop + (cyBot - cyTop) * 0.5f;
+    for (int i = 0; i < 6; ++i) c[2 * i + 1] = cyTop + (c[2 * i + 1] - cyTop) * 0.5f;
+
+    // La pantalla de abajo del 3DS (320 de 400 de ancho) va centrada en su mitad.
+    float m0 = mode == 2 ? 0.1f : 0.0f;
+    float m1 = mode == 2 ? 0.9f : 1.0f;
+    float tx0 = cxL + (cxR - cxL) * m0;
+    float tx1 = cxL + (cxR - cxL) * m1;
+
+    // Esquina de arriba a la derecha: 18% del ancho, proporcion 4:3.
+    float w = 0.36f;
+    float pxW = w * sw * 0.5f;
+    float h = 2.0f * (pxW * 3.0f / 4.0f) / sh;
+    float mx = 0.03f;
+    float my = 2.0f * (mx * sw * 0.5f) / sh;
+    float xR = 1.0f - mx, xL = xR - w, yT = 1.0f - my, yB = yT - h;
+
+    const float vv[12] = {xL, yT, xR, yT, xL, yB, xR, yT, xR, yB, xL, yB};
+    const float tt[12] = {tx0, cyMid, tx1, cyMid, tx0, cyBot, tx1, cyMid, tx1, cyBot, tx0, cyBot};
+    std::memcpy(mv, vv, sizeof(vv));
+    std::memcpy(mt, tt, sizeof(tt));
+    return true;
 }
 
 void Video::updateProgram() {
@@ -191,9 +248,24 @@ void Video::renderFrame() {
         auto coordinates = videoLayout.getTextureCoordinates();
         // RaineyWrapper: hardware cores fill only part of the framebuffer; sample just that part.
         auto used = renderer->getUsedFraction();
+        float miniTc[12];
+        float miniV[12];
+        bool drawMini = false;
+        if (isLastPass && gMiniMode != 0 && vertices.size() >= 12 && coordinates.size() >= 12) {
+            drawMini = buildMini(
+                vertices.data(), coordinates.data(), miniTc, miniV,
+                (float) videoLayout.getScreenWidth(), (float) videoLayout.getScreenHeight(), gMiniMode
+            );
+        }
         for (size_t c = 0; c + 1 < coordinates.size(); c += 2) {
             coordinates[c] *= used.first;
             coordinates[c + 1] *= used.second;
+        }
+        if (drawMini) {
+            for (int c = 0; c < 12; c += 2) {
+                miniTc[c] *= used.first;
+                miniTc[c + 1] *= used.second;
+            }
         }
         glVertexAttribPointer(shader.gvCoordinateHandle, 2, GL_FLOAT, GL_FALSE, 0, coordinates.data());
         glEnableVertexAttribArray(shader.gvCoordinateHandle);
@@ -213,6 +285,12 @@ void Video::renderFrame() {
         glUniform1f(shader.gScreenDensityHandle, getScreenDensity());
 
         glDrawArrays(GL_TRIANGLES, 0, 6);
+
+        if (drawMini) {
+            glVertexAttribPointer(shader.gvPositionHandle, 2, GL_FLOAT, GL_FALSE, 0, miniV);
+            glVertexAttribPointer(shader.gvCoordinateHandle, 2, GL_FLOAT, GL_FALSE, 0, miniTc);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+        }
 
         glDisableVertexAttribArray(shader.gvPositionHandle);
         glDisableVertexAttribArray(shader.gvCoordinateHandle);
@@ -288,6 +366,7 @@ Video::Video(
     immersiveMode(immersiveModeConfig),
     videoLayout(bottomLeftOrigin, rotation, viewportRect, viewportAlignment) {
 
+    readMiniMode();
     printGLString("Version", GL_VERSION);
     printGLString("Vendor", GL_VENDOR);
     printGLString("Renderer", GL_RENDERER);
@@ -336,6 +415,9 @@ void Video::initializeRenderer(RenderingOptions renderingOptions) {
 }
 
 void Video::updateAspectRatio(float aspectRatio) {
+    // Con la mini pantalla, el dibujo principal es solo la pantalla de arriba (DS 4:3, 3DS 5:3).
+    if (gMiniMode == 1) aspectRatio = 4.0f / 3.0f;
+    else if (gMiniMode == 2) aspectRatio = 5.0f / 3.0f;
     videoLayout.updateAspectRatio(aspectRatio);
 }
 

@@ -300,6 +300,13 @@ class GameActivity : ComponentActivity() {
                 true,
             )
         } catch (e: Exception) { }
+        try {
+            android.system.Os.setenv(
+                "RAINEY_MINI",
+                if (dsOne() == 3) (if (config.system == "3ds") "2" else "1") else "0",
+                true,
+            )
+        } catch (e: Exception) { }
         val view = GLRetroView(this, data)
         retroView = view
         gamepad = GamepadInput(view, config.system, startedWiiController)
@@ -357,6 +364,26 @@ class GameActivity : ComponentActivity() {
             container.addView(it, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             ).apply { topMargin = top })
+        }
+        if (isDualScreen() && dsOne() != 0) {
+            val side = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 9 / 100
+            val swap = TextView(this).apply {
+                text = "\u21C4"
+                setTextColor(Color.WHITE)
+                textSize = 20f
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = side / 4f
+                    setColor(0x66888888)
+                    setStroke(2, 0x99FFFFFF.toInt())
+                }
+                setOnClickListener { swapScreens(view) }
+            }
+            container.addView(swap, FrameLayout.LayoutParams(side, side, Gravity.TOP or Gravity.START).apply {
+                topMargin = side / 3
+                leftMargin = side / 3
+            })
         }
         container.addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
@@ -608,7 +635,7 @@ class GameActivity : ComponentActivity() {
             restartGame()
         }.takeIf { isDualScreen() },
         GameMenu.Item({ "Pantalla DS/3DS: " + dsOneLabel() }) {
-            prefs().edit().putInt(PREF_DS_ONE, (dsOne() + 1) % 3).commit()
+            prefs().edit().putInt(PREF_DS_ONE, (dsOne() + 1) % 4).commit()
             restartGame()
         }.takeIf { isDualScreen() },
         GameMenu.Item({ "Tamano de pantalla: " + screenSizeLabel() }) {
@@ -788,7 +815,7 @@ class GameActivity : ComponentActivity() {
         val h = maxOf(dm.widthPixels, dm.heightPixels)
         // DS: dos pantallas de 256x192 (2:3). 3DS: 400x240 sobre 320x240 (5:6).
         val ratio = when {
-            dsOne() == 1 && config.system == "3ds" -> 3f / 5f
+            (dsOne() == 1 || dsOne() == 3) && config.system == "3ds" -> 3f / 5f
             dsOne() != 0 -> 3f / 4f
             config.system == "3ds" -> 6f / 5f
             else -> 3f / 2f
@@ -892,15 +919,34 @@ class GameActivity : ComponentActivity() {
     private fun dsLandscape() = prefs().getBoolean(PREF_DS_LAND, false)
 
     /** 0 ambas pantallas, 1 solo la de arriba, 2 solo la de abajo (DS y 3DS). */
-    private fun dsOne() = if (isDualScreen()) prefs().getInt(PREF_DS_ONE, 0).coerceIn(0, 2) else 0
+    private fun dsOne() = if (isDualScreen()) prefs().getInt(PREF_DS_ONE, 0).coerceIn(0, 3) else 0
 
-    private fun dsOneLabel() = listOf("ambas", "solo arriba", "solo abajo")[dsOne()]
+    private fun dsOneLabel() = listOf("ambas", "solo arriba", "solo abajo", "arriba + mini abajo")[dsOne()]
 
     /** Una sola pantalla en melonDS (nombres/valores sacados de `strings` del nucleo). */
     private fun dsOneVars(): Array<Variable> = when (dsOne()) {
         1 -> arrayOf(Variable("melonds_number_of_screen_layouts", "1"), Variable("melonds_screen_layout1", "top"))
         2 -> arrayOf(Variable("melonds_number_of_screen_layouts", "1"), Variable("melonds_screen_layout1", "bottom"))
+        3 -> arrayOf(Variable("melonds_number_of_screen_layouts", "1"), Variable("melonds_screen_layout1", "top-bottom"))
         else -> emptyArray()
+    }
+
+    /** Boton ⇄: cambia entre la pantalla de arriba y la de abajo (sin reiniciar, salvo si viene de la mini). */
+    private fun swapScreens(view: GLRetroView) {
+        val now = dsOne()
+        val next = if (now == 2) 1 else 2
+        prefs().edit().putInt(PREF_DS_ONE, next).commit()
+        if (now == 3) {
+            restartGame()
+            return
+        }
+        try {
+            if (config.system == "3ds") {
+                view.updateVariables(Variable("citra_swap_screen", if (next == 1) "Top Screen" else "Bottom Screen"))
+            } else {
+                view.updateVariables(Variable("melonds_screen_layout1", if (next == 1) "top" else "bottom"))
+            }
+        } catch (e: Exception) { }
     }
 
     private fun screenSize() = prefs().getInt(PREF_SCREEN_SIZE, 0).coerceIn(0, 4)
@@ -912,7 +958,7 @@ class GameActivity : ComponentActivity() {
     private fun contentAspect(): Float = when (config.system) {
         "nds" -> if (dsOne() != 0) 4f / 3f else if (dsLandscape()) 8f / 3f else 2f / 3f
         "3ds" -> when (dsOne()) {
-            1 -> 5f / 3f
+            1, 3 -> 5f / 3f
             2 -> 4f / 3f
             else -> if (dsLandscape()) 3f else 5f / 6f
         }
@@ -947,7 +993,8 @@ class GameActivity : ComponentActivity() {
 
     /** "Estirar": agranda la imagen en un solo eje hasta tocar los bordes (deforma un poco; no en DS/3DS por el toque). */
     private fun applyStretch(view: View, dsSplit: Pair<Int, Int>?) {
-        if (screenSize() != 4 || dsSplit != null || isDualScreen()) return
+        if (screenSize() != 4 || dsSplit != null) return
+        if (isDualScreen() && dsOne() != 1 && dsOne() != 3) return
         try {
             val dm = resources.displayMetrics
             val sa = dm.widthPixels.toFloat() / dm.heightPixels.toFloat()
@@ -1038,9 +1085,9 @@ class GameActivity : ComponentActivity() {
     private fun azaharExtra(): Array<Variable> {
         val v = mutableListOf(
             Variable("citra_layout_option",
-                if (dsOne() != 0) "Single Screen Only" else if (dsLandscape()) "Side by Side" else "Default Top-Bottom Screen"),
+                if (dsOne() in 1..2) "Single Screen Only" else if (dsOne() == 0 && dsLandscape()) "Side by Side" else "Default Top-Bottom Screen"),
         )
-        if (dsOne() != 0) v += Variable("citra_swap_screen", if (dsOne() == 1) "Top Screen" else "Bottom Screen")
+        if (dsOne() in 1..2) v += Variable("citra_swap_screen", if (dsOne() == 1) "Top Screen" else "Bottom Screen")
         v += Variable("citra_use_disk_shader_cache", "enabled")
         azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
         v += Variable("citra_audio_emulation", "hle")
