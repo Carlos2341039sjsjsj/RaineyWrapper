@@ -111,12 +111,21 @@ GLuint createProgram(const char* pVertexSource, const char* pFragmentSource) {
 // RAINEY_MINI: 0 = apagado, 1 = DS, 2 = 3DS.
 static int gMiniMode = 0;
 static bool gMiniFill = false;
+static float gMiniW = 0.16f;  // ancho de la mini como fraccion del ancho de la pantalla
+static int gMiniPos = 0;      // 0 arriba der., 1 arriba izq., 2 abajo der., 3 abajo izq.
 
 static void readMiniMode() {
     const char *e = getenv("RAINEY_MINI");
     gMiniMode = (e != nullptr && e[0] >= '0' && e[0] <= '2') ? (e[0] - '0') : 0;
     const char *f = getenv("RAINEY_MINI_FILL");
     gMiniFill = f != nullptr && f[0] == '1';
+    const char *mw = getenv("RAINEY_MINI_W");
+    if (mw != nullptr) {
+        float mv = (float) atof(mw);
+        if (mv >= 0.08f && mv <= 0.40f) gMiniW = mv;
+    }
+    const char *mp = getenv("RAINEY_MINI_POS");
+    gMiniPos = (mp != nullptr && mp[0] >= '0' && mp[0] <= '3') ? (mp[0] - '0') : 0;
 }
 
 // La imagen principal ocupa toda la pantalla (sin franjas), estirada.
@@ -167,13 +176,14 @@ static bool buildMini(const float *v, float *c, float *mt, float *mv, float *e, 
     float tx0 = cxL + (cxR - cxL) * m0;
     float tx1 = cxL + (cxR - cxL) * m1;
 
-    // Esquina de arriba a la derecha, pegada al borde como en el port: 20% del ancho, proporcion 4:3.
-    float w = 0.40f;
-    float pxW = w * sw * 0.5f;
+    // Esquina elegida, pegada al borde como en el port; ancho configurable, proporcion 4:3.
+    float w = gMiniW * 2.0f;
+    float pxW = gMiniW * sw;
     float h = 2.0f * (pxW * 3.0f / 4.0f) / sh;
-    float mx = 0.0f;
-    float my = 0.40f;
-    float xR = 1.0f - mx, xL = xR - w, yT = 1.0f - my, yB = yT - h;
+    bool right = gMiniPos == 0 || gMiniPos == 2;
+    bool top = gMiniPos == 0 || gMiniPos == 1;
+    float xL = right ? 1.0f - w : -1.0f, xR = xL + w;
+    float yT = top ? 1.0f : -1.0f + h, yB = yT - h;
 
     const float vv[12] = {xL, yT, xR, yT, xL, yB, xR, yT, xR, yB, xL, yB};
     const float tt[12] = {tx0, cyMid, tx1, cyMid, tx0, cyBot, tx1, cyMid, tx1, cyBot, tx0, cyBot};
@@ -311,18 +321,27 @@ void Video::renderFrame() {
         if (drawMini && gMiniFill) {
             // Costados: una columna del borde de la imagen repetida hasta el borde de la pantalla.
             float uL = miniE[4] * used.first, uR = miniE[5] * used.first;
+            float spanU = (miniE[5] - miniE[4]) * used.first;
+            float spanX = miniE[1] - miniE[0];
+            // Los costados muestran la imagen como en un espejo y mas oscura (se ve como un fondo, sin rayas).
+            glEnable(GL_BLEND);
+            glBlendColor(0.45f, 0.45f, 0.45f, 1.0f);
+            glBlendFunc(GL_CONSTANT_COLOR, GL_ZERO);
             float vT = miniE[6] * used.second, vB = miniE[7] * used.second;
             for (int side = 0; side < 2; ++side) {
                 float x0 = side == 0 ? -1.0f : miniE[1];
                 float x1 = side == 0 ? miniE[0] : 1.0f;
                 if (x1 - x0 < 0.002f) continue;
-                float u = side == 0 ? uL : uR;
+                float wU = spanX > 1e-6f ? (x1 - x0) / spanX * spanU : 0.0f;
+                float uA = side == 0 ? uL + wU : uR;
+                float uB = side == 0 ? uL : uR - wU;
                 const float sp[12] = {x0, miniE[2], x1, miniE[2], x0, miniE[3], x1, miniE[2], x1, miniE[3], x0, miniE[3]};
-                const float st[12] = {u, vT, u, vT, u, vB, u, vT, u, vB, u, vB};
+                const float st[12] = {uA, vT, uB, vT, uA, vB, uB, vT, uB, vB, uA, vB};
                 glVertexAttribPointer(shader.gvPositionHandle, 2, GL_FLOAT, GL_FALSE, 0, sp);
                 glVertexAttribPointer(shader.gvCoordinateHandle, 2, GL_FLOAT, GL_FALSE, 0, st);
                 glDrawArrays(GL_TRIANGLES, 0, 6);
             }
+            glDisable(GL_BLEND);
         }
 
         if (drawMini) {

@@ -88,6 +88,8 @@ class GameActivity : ComponentActivity() {
         private const val PREF_DS_ONE = "ds_one_screen"
         private const val PREF_SCREEN_SIZE = "screen_size"
         private const val PREF_RES_SCALE = "res_scale"
+        private const val PREF_MINI_SIZE = "mini_size"
+        private const val PREF_MINI_POS = "mini_pos"
     }
 
     private lateinit var container: FrameLayout
@@ -300,6 +302,10 @@ class GameActivity : ComponentActivity() {
                 if (config.system == "3ds" && prefs().getBoolean(PREF_3DS_FLIP, false)) "1" else "0",
                 true,
             )
+        } catch (e: Exception) { }
+        try {
+            android.system.Os.setenv("RAINEY_MINI_W", miniSizes[miniSize()].toString(), true)
+            android.system.Os.setenv("RAINEY_MINI_POS", miniPos().toString(), true)
         } catch (e: Exception) { }
         try {
             android.system.Os.setenv("RAINEY_MINI_FILL", if (dsOne() == 3 && screenSize() != 0) "1" else "0", true)
@@ -629,6 +635,14 @@ class GameActivity : ComponentActivity() {
             prefs().edit().putInt(PREF_SCREEN_SIZE, (screenSize() + 1) % 5).commit()
             restartGame()
         },
+        GameMenu.Item({ "Mini pantalla tamano: " + (miniSizes[miniSize()] * 100).toInt() + "%" }) {
+            prefs().edit().putInt(PREF_MINI_SIZE, (miniSize() + 1) % miniSizes.size).commit()
+            restartGame()
+        }.takeIf { isDualScreen() && dsOne() == 3 },
+        GameMenu.Item({ "Mini pantalla posicion: " + listOf("arriba derecha", "arriba izquierda", "abajo derecha", "abajo izquierda")[miniPos()] }) {
+            prefs().edit().putInt(PREF_MINI_POS, (miniPos() + 1) % 4).commit()
+            restartGame()
+        }.takeIf { isDualScreen() && dsOne() == 3 },
         GameMenu.Item({ "Resolucion de pantalla: " + resScalePct() + "%" }) {
             prefs().edit().putInt(PREF_RES_SCALE, (resScale() + 1) % 4).commit()
             lastResW = 0
@@ -662,7 +676,7 @@ class GameActivity : ComponentActivity() {
         }.takeIf { config.system == "3ds" },
         GameMenu.Item({
             "3DS resolucion: " + (if (azaharRes() == 0) "1x (nativa)" else "${azaharRes() + 1}x") +
-                (if (prefs().getBoolean(PREF_3DS_PERF, false)) " (el modo alto fuerza 1x)" else "")
+                ""
         }) {
             prefs().edit().putInt(PREF_3DS_RES, (azaharRes() + 1) % 4).commit()
             restartGame()
@@ -956,11 +970,11 @@ class GameActivity : ComponentActivity() {
         val w = view.width.toFloat()
         val h = view.height.toFloat()
         if (w < 1f || h < 1f) return false
-        val mw = w * 0.20f
+        val mw = w * miniSizes[miniSize()]
         val mh = mw * 0.75f
-        val left = w - mw
-        val top = h * 0.20f
-        if (act == MotionEvent.ACTION_DOWN) miniTouch = ev.x >= left && ev.y >= top && ev.y <= top + mh
+        val left = if (miniPos() == 0 || miniPos() == 2) w - mw else 0f
+        val top = if (miniPos() == 0 || miniPos() == 1) 0f else h - mh
+        if (act == MotionEvent.ACTION_DOWN) miniTouch = ev.x >= left && ev.x <= left + mw && ev.y >= top && ev.y <= top + mh
         if (!miniTouch) return false
         val u = ((ev.x - left) / mw).coerceIn(0f, 1f)
         val v = ((ev.y - top) / mh).coerceIn(0f, 1f)
@@ -978,6 +992,13 @@ class GameActivity : ComponentActivity() {
         if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) miniTouch = false
         return r
     }
+
+    private val miniSizes = listOf(0.12f, 0.16f, 0.20f, 0.26f)
+
+    private fun miniSize() = prefs().getInt(PREF_MINI_SIZE, 1).coerceIn(0, miniSizes.size - 1)
+
+    /** 0 arriba derecha, 1 arriba izquierda, 2 abajo derecha, 3 abajo izquierda. */
+    private fun miniPos() = prefs().getInt(PREF_MINI_POS, 0).coerceIn(0, 3)
 
     private var lastResW = 0
     private var lastResH = 0
@@ -1115,7 +1136,7 @@ class GameActivity : ComponentActivity() {
         else -> emptyArray()
     }
 
-    private fun azaharTex() = prefs().getInt(PREF_3DS_TEX, 0).coerceIn(0, 3)
+    private fun azaharTex() = prefs().getInt(PREF_3DS_TEX, 1).coerceIn(0, 3)
 
     /** Valor de citra_texture_filter (null = no tocar la opcion). */
     private fun azaharTexLabel(): String? = when (azaharTex()) {
@@ -1149,7 +1170,7 @@ class GameActivity : ComponentActivity() {
         azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
         v += Variable("citra_audio_emulation", "hle")
         val perf = prefs().getBoolean(PREF_3DS_PERF, false)
-        v += Variable("citra_resolution_factor", if (perf) "1x (Native)" else azaharResLabel())
+        v += Variable("citra_resolution_factor", azaharResLabel())
         azaharClockValue()?.let { v += Variable("citra_cpu_clock_percentage", it) }
         if (perf) {
             v += Variable("citra_use_cpu_jit", "enabled")
