@@ -120,7 +120,7 @@ static void readMiniMode() {
 }
 
 // La imagen principal ocupa toda la pantalla (sin franjas), estirada.
-static void stretchQuad(float *v) {
+[[maybe_unused]] static void stretchQuad(float *v) {
     float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
     for (int i = 0; i < 6; ++i) {
         minX = std::min(minX, v[2 * i]);
@@ -141,7 +141,7 @@ static void stretchQuad(float *v) {
  * Deja en c solo la mitad de arriba del cuadro y rellena mv/mt con el cuadrito de la mitad de abajo.
  * Funciona sin saber hacia donde esta invertida la textura: usa las esquinas de pantalla como guia.
  */
-static bool buildMini(const float *v, float *c, float *mt, float *mv, float sw, float sh, int mode) {
+static bool buildMini(const float *v, float *c, float *mt, float *mv, float *e, float sw, float sh, int mode) {
     float maxY = -1e9f, minY = 1e9f, minX = 1e9f, maxX = -1e9f;
     for (int i = 0; i < 6; ++i) {
         maxX = std::max(maxX, v[2 * i]);
@@ -158,6 +158,7 @@ static bool buildMini(const float *v, float *c, float *mt, float *mv, float sw, 
         if (std::fabs(v[2 * i] - maxX) < 1e-6f) cxR = c[2 * i];
     }
     float cyMid = cyTop + (cyBot - cyTop) * 0.5f;
+    e[0] = minX; e[1] = maxX; e[2] = maxY; e[3] = minY; e[4] = cxL; e[5] = cxR; e[6] = cyTop; e[7] = cyMid;
     for (int i = 0; i < 6; ++i) c[2 * i + 1] = cyTop + (c[2 * i + 1] - cyTop) * 0.5f;
 
     // La pantalla de abajo del 3DS (320 de 400 de ancho) va centrada en su mitad.
@@ -270,20 +271,17 @@ void Video::renderFrame() {
         auto used = renderer->getUsedFraction();
         float miniTc[12];
         float miniV[12];
+        float miniE[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         bool drawMini = false;
         if (isLastPass && gMiniMode != 0 && vertices.size() >= 12 && coordinates.size() >= 12) {
             drawMini = buildMini(
-                vertices.data(), coordinates.data(), miniTc, miniV,
+                vertices.data(), coordinates.data(), miniTc, miniV, miniE,
                 (float) videoLayout.getScreenWidth(), (float) videoLayout.getScreenHeight(), gMiniMode
             );
         }
         for (size_t c = 0; c + 1 < coordinates.size(); c += 2) {
             coordinates[c] *= used.first;
             coordinates[c + 1] *= used.second;
-        }
-        if (drawMini && gMiniFill) {
-            stretchQuad(vertices.data());
-            glVertexAttribPointer(shader.gvPositionHandle, 2, GL_FLOAT, GL_FALSE, 0, vertices.data());
         }
         if (drawMini) {
             for (int c = 0; c < 12; c += 2) {
@@ -309,6 +307,23 @@ void Video::renderFrame() {
         glUniform1f(shader.gScreenDensityHandle, getScreenDensity());
 
         glDrawArrays(GL_TRIANGLES, 0, 6);
+
+        if (drawMini && gMiniFill) {
+            // Costados: una columna del borde de la imagen repetida hasta el borde de la pantalla.
+            float uL = miniE[4] * used.first, uR = miniE[5] * used.first;
+            float vT = miniE[6] * used.second, vB = miniE[7] * used.second;
+            for (int side = 0; side < 2; ++side) {
+                float x0 = side == 0 ? -1.0f : miniE[1];
+                float x1 = side == 0 ? miniE[0] : 1.0f;
+                if (x1 - x0 < 0.002f) continue;
+                float u = side == 0 ? uL : uR;
+                const float sp[12] = {x0, miniE[2], x1, miniE[2], x0, miniE[3], x1, miniE[2], x1, miniE[3], x0, miniE[3]};
+                const float st[12] = {u, vT, u, vT, u, vB, u, vT, u, vB, u, vB};
+                glVertexAttribPointer(shader.gvPositionHandle, 2, GL_FLOAT, GL_FALSE, 0, sp);
+                glVertexAttribPointer(shader.gvCoordinateHandle, 2, GL_FLOAT, GL_FALSE, 0, st);
+                glDrawArrays(GL_TRIANGLES, 0, 6);
+            }
+        }
 
         if (drawMini) {
             glVertexAttribPointer(shader.gvPositionHandle, 2, GL_FLOAT, GL_FALSE, 0, miniV);
