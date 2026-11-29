@@ -368,27 +368,6 @@ class GameActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             ).apply { topMargin = top })
         }
-        if (isDualScreen() && dsOne() != 0) {
-            val side = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 9 / 100
-            val swap = TextView(this).apply {
-                text = "\u21C4"
-                setTextColor(Color.WHITE)
-                textSize = 20f
-                gravity = Gravity.CENTER
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                    cornerRadius = side / 4f
-                    setColor(0x66888888)
-                    setStroke(2, 0x99FFFFFF.toInt())
-                }
-                setOnClickListener { swapScreens(view) }
-            }
-            val off = (maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 0.065f).toInt()
-            container.addView(swap, FrameLayout.LayoutParams(side, side, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = side / 3
-                leftMargin = 2 * off
-            })
-        }
         container.addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         lifecycleScope.launch {
@@ -920,10 +899,10 @@ class GameActivity : ComponentActivity() {
         else -> !isHeavySystem()
     }
 
-    private fun dsLandscape() = prefs().getBoolean(PREF_DS_LAND, false)
+    private fun dsLandscape() = prefs().getBoolean(PREF_DS_LAND, true)
 
     /** 0 ambas pantallas, 1 solo la de arriba, 2 solo la de abajo (DS y 3DS). */
-    private fun dsOne() = if (isDualScreen()) prefs().getInt(PREF_DS_ONE, 0).coerceIn(0, 3) else 0
+    private fun dsOne() = if (isDualScreen()) prefs().getInt(PREF_DS_ONE, 3).coerceIn(0, 3) else 0
 
     private fun dsOneLabel() = listOf("ambas", "solo arriba", "solo abajo", "arriba + mini abajo")[dsOne()]
 
@@ -970,10 +949,11 @@ class GameActivity : ComponentActivity() {
         val mw = w * 0.20f
         val mh = mw * 0.75f
         val left = w - mw
-        if (act == MotionEvent.ACTION_DOWN) miniTouch = ev.x >= left && ev.y <= mh
+        val top = h * 0.14f
+        if (act == MotionEvent.ACTION_DOWN) miniTouch = ev.x >= left && ev.y >= top && ev.y <= top + mh
         if (!miniTouch) return false
         val u = ((ev.x - left) / mw).coerceIn(0f, 1f)
-        val v = (ev.y / mh).coerceIn(0f, 1f)
+        val v = ((ev.y - top) / mh).coerceIn(0f, 1f)
         val px = if (config.system == "3ds") 2f * (0.1f + 0.8f * u) - 1f else 2f * u - 1f
         val py = v
         val ca = contentAspect()
@@ -989,7 +969,7 @@ class GameActivity : ComponentActivity() {
         return r
     }
 
-    private fun screenSize() = prefs().getInt(PREF_SCREEN_SIZE, 0).coerceIn(0, 4)
+    private fun screenSize() = prefs().getInt(PREF_SCREEN_SIZE, if (isDualScreen()) 4 else 0).coerceIn(0, 4)
 
     private fun screenSizeLabel() =
         listOf("normal", "grande (+15%)", "mas grande (+30%)", "llenar (recorta bordes)", "estirar (deforma)")[screenSize()]
