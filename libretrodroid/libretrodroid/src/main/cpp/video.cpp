@@ -110,10 +110,30 @@ GLuint createProgram(const char* pVertexSource, const char* pFragmentSource) {
 // solo cuadro; aqui se muestra la mitad de arriba a pantalla completa y la de abajo chica en una esquina.
 // RAINEY_MINI: 0 = apagado, 1 = DS, 2 = 3DS.
 static int gMiniMode = 0;
+static bool gMiniFill = false;
 
 static void readMiniMode() {
     const char *e = getenv("RAINEY_MINI");
     gMiniMode = (e != nullptr && e[0] >= '0' && e[0] <= '2') ? (e[0] - '0') : 0;
+    const char *f = getenv("RAINEY_MINI_FILL");
+    gMiniFill = f != nullptr && f[0] == '1';
+}
+
+// La imagen principal ocupa toda la pantalla (sin franjas), estirada.
+static void stretchQuad(float *v) {
+    float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+    for (int i = 0; i < 6; ++i) {
+        minX = std::min(minX, v[2 * i]);
+        maxX = std::max(maxX, v[2 * i]);
+        minY = std::min(minY, v[2 * i + 1]);
+        maxY = std::max(maxY, v[2 * i + 1]);
+    }
+    float mx = (minX + maxX) * 0.5f;
+    float my = (minY + maxY) * 0.5f;
+    for (int i = 0; i < 6; ++i) {
+        v[2 * i] = v[2 * i] <= mx ? -1.0f : 1.0f;
+        v[2 * i + 1] = v[2 * i + 1] <= my ? -1.0f : 1.0f;
+    }
 }
 
 /**
@@ -146,11 +166,11 @@ static bool buildMini(const float *v, float *c, float *mt, float *mv, float sw, 
     float tx0 = cxL + (cxR - cxL) * m0;
     float tx1 = cxL + (cxR - cxL) * m1;
 
-    // Esquina de arriba a la derecha: 18% del ancho, proporcion 4:3.
-    float w = 0.36f;
+    // Esquina de arriba a la derecha, pegada al borde como en el port: 20% del ancho, proporcion 4:3.
+    float w = 0.40f;
     float pxW = w * sw * 0.5f;
     float h = 2.0f * (pxW * 3.0f / 4.0f) / sh;
-    float mx = 0.03f;
+    float mx = 0.0f;
     float my = 2.0f * (mx * sw * 0.5f) / sh;
     float xR = 1.0f - mx, xL = xR - w, yT = 1.0f - my, yB = yT - h;
 
@@ -260,6 +280,10 @@ void Video::renderFrame() {
         for (size_t c = 0; c + 1 < coordinates.size(); c += 2) {
             coordinates[c] *= used.first;
             coordinates[c + 1] *= used.second;
+        }
+        if (drawMini && gMiniFill) {
+            stretchQuad(vertices.data());
+            glVertexAttribPointer(shader.gvPositionHandle, 2, GL_FLOAT, GL_FALSE, 0, vertices.data());
         }
         if (drawMini) {
             for (int c = 0; c < 12; c += 2) {

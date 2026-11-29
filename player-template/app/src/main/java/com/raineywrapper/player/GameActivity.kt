@@ -301,6 +301,9 @@ class GameActivity : ComponentActivity() {
             )
         } catch (e: Exception) { }
         try {
+            android.system.Os.setenv("RAINEY_MINI_FILL", if (dsOne() == 3 && screenSize() != 0) "1" else "0", true)
+        } catch (e: Exception) { }
+        try {
             android.system.Os.setenv(
                 "RAINEY_MINI",
                 if (dsOne() == 3) (if (config.system == "3ds") "2" else "1") else "0",
@@ -343,7 +346,7 @@ class GameActivity : ComponentActivity() {
                 pickSkin.launch(arrayOf("image/*"))
             }
             // DS en horizontal: el overlay cubre toda la pantalla; lo que no es un control va al juego (lapiz).
-            if (isDualScreen() && dsLandscape()) it.onPass = { ev -> view.onTouchEvent(ev) }
+            if (isDualScreen() && dsLandscape()) it.onPass = { ev -> routeTouch(ev, view) }
             if (dsSplit != null) {
                 // DS: el panel de controles ocupa solo la parte de abajo, asi los toques sobre las pantallas llegan al juego.
                 it.setBackgroundColor(0xFF1E2026.toInt())
@@ -380,9 +383,10 @@ class GameActivity : ComponentActivity() {
                 }
                 setOnClickListener { swapScreens(view) }
             }
-            container.addView(swap, FrameLayout.LayoutParams(side, side, Gravity.TOP or Gravity.START).apply {
+            val off = (maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 0.065f).toInt()
+            container.addView(swap, FrameLayout.LayoutParams(side, side, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                 topMargin = side / 3
-                leftMargin = side / 3
+                leftMargin = 2 * off
             })
         }
         container.addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -949,6 +953,42 @@ class GameActivity : ComponentActivity() {
         } catch (e: Exception) { }
     }
 
+    private var miniTouch = false
+
+    /**
+     * Con "arriba + mini abajo" solo los toques sobre la miniatura llegan al juego, convertidos a la
+     * posicion que el codigo nativo espera (relativa a la imagen de arriba) para caer sobre la pantalla de abajo.
+     */
+    private fun routeTouch(ev: MotionEvent, view: GLRetroView): Boolean {
+        if (dsOne() != 3) return view.onTouchEvent(ev)
+        val act = ev.actionMasked
+        if (act != MotionEvent.ACTION_DOWN && act != MotionEvent.ACTION_MOVE &&
+            act != MotionEvent.ACTION_UP && act != MotionEvent.ACTION_CANCEL) return false
+        val w = view.width.toFloat()
+        val h = view.height.toFloat()
+        if (w < 1f || h < 1f) return false
+        val mw = w * 0.20f
+        val mh = mw * 0.75f
+        val left = w - mw
+        if (act == MotionEvent.ACTION_DOWN) miniTouch = ev.x >= left && ev.y <= mh
+        if (!miniTouch) return false
+        val u = ((ev.x - left) / mw).coerceIn(0f, 1f)
+        val v = (ev.y / mh).coerceIn(0f, 1f)
+        val px = if (config.system == "3ds") 2f * (0.1f + 0.8f * u) - 1f else 2f * u - 1f
+        val py = v
+        val ca = contentAspect()
+        val sa = w / h
+        val halfW = if (sa > ca) ca / sa else 1f
+        val halfH = if (sa > ca) 1f else sa / ca
+        val nx = (px * halfW + 1f) / 2f * w
+        val ny = (py * halfH + 1f) / 2f * h
+        val out = MotionEvent.obtain(ev.downTime, ev.eventTime, act, nx, ny, 0)
+        val r = view.onTouchEvent(out)
+        out.recycle()
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) miniTouch = false
+        return r
+    }
+
     private fun screenSize() = prefs().getInt(PREF_SCREEN_SIZE, 0).coerceIn(0, 4)
 
     private fun screenSizeLabel() =
@@ -972,6 +1012,9 @@ class GameActivity : ComponentActivity() {
     /** Vista del juego: normal, o mas grande que la pantalla (el exceso se recorta) para llenarla. */
     private fun gameParams(dsSplit: Pair<Int, Int>?): FrameLayout.LayoutParams {
         if (dsSplit != null) return FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dsSplit.first, Gravity.TOP)
+        if (dsOne() == 3) {
+            return FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        }
         val dm = resources.displayMetrics
         val w = dm.widthPixels.toFloat()
         val h = dm.heightPixels.toFloat()
@@ -994,7 +1037,7 @@ class GameActivity : ComponentActivity() {
     /** "Estirar": agranda la imagen en un solo eje hasta tocar los bordes (deforma un poco; no en DS/3DS por el toque). */
     private fun applyStretch(view: View, dsSplit: Pair<Int, Int>?) {
         if (screenSize() != 4 || dsSplit != null) return
-        if (isDualScreen() && dsOne() != 1 && dsOne() != 3) return
+        if (isDualScreen() && dsOne() != 1) return
         try {
             val dm = resources.displayMetrics
             val sa = dm.widthPixels.toFloat() / dm.heightPixels.toFloat()
