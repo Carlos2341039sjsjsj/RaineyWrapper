@@ -171,7 +171,7 @@ static bool buildMini(const float *v, float *c, float *mt, float *mv, float sw, 
     float pxW = w * sw * 0.5f;
     float h = 2.0f * (pxW * 3.0f / 4.0f) / sh;
     float mx = 0.0f;
-    float my = 0.28f;
+    float my = 0.40f;
     float xR = 1.0f - mx, xL = xR - w, yT = 1.0f - my, yB = yT - h;
 
     const float vv[12] = {xL, yT, xR, yT, xL, yB, xR, yT, xR, yB, xL, yB};

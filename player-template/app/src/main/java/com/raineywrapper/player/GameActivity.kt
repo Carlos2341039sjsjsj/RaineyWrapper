@@ -949,7 +949,7 @@ class GameActivity : ComponentActivity() {
         val mw = w * 0.20f
         val mh = mw * 0.75f
         val left = w - mw
-        val top = h * 0.14f
+        val top = h * 0.20f
         if (act == MotionEvent.ACTION_DOWN) miniTouch = ev.x >= left && ev.y >= top && ev.y <= top + mh
         if (!miniTouch) return false
         val u = ((ev.x - left) / mw).coerceIn(0f, 1f)
