@@ -67,7 +67,7 @@ class GameActivity : ComponentActivity() {
         private const val PREF_PSP_CHEATS = "psp_cheats"
         private const val PREF_NET_SCAN = "psp_net_scan"
         private const val PREF_AUDIO_API = "audio_api"
-        private const val PREF_AUDIO_SOFT = "audio_soft"
+        private const val PREF_AUDIO_SOFT = "audio_soft2"
         private const val PREF_AUDIO_BUF = "audio_buf"
         private const val PREF_N64_OPT = "n64_opt_level"
         private const val PREF_MOVED_PATH = "moved_path"
@@ -267,7 +267,7 @@ class GameActivity : ComponentActivity() {
         // Ajustes de audio del motor nativo (los lee el audio de LibretroDroid al iniciar).
         try {
             android.system.Os.setenv("RAINEY_AUDIO_API", if (audioApi() == 1) "opensl" else "aaudio", true)
-            android.system.Os.setenv("RAINEY_AUDIO_SOFT", if (audioSoftOn()) "1" else "0", true)
+            android.system.Os.setenv("RAINEY_AUDIO_SOFT", audioSoftEnv(), true)
             android.system.Os.setenv("RAINEY_AUDIO_BUF", (audioBuf() + 1).toString(), true)
         } catch (_: Throwable) {
         }
@@ -760,8 +760,15 @@ class GameActivity : ComponentActivity() {
             prefs().edit().putInt(PREF_AUDIO_API, 1 - audioApi()).commit()
             restartGame()
         },
-        GameMenu.Item({ "Audio suave (juegos pesados): " + listOf("auto", "si", "no")[audioSoftMode()] }) {
-            prefs().edit().putInt(PREF_AUDIO_SOFT, (audioSoftMode() + 1) % 3).commit()
+        GameMenu.Item({
+            "Audio en juegos lentos: " + listOf(
+                "auto",
+                "estirar (voces normales)",
+                "seguir (mas grave)",
+                "cortar (sin ajuste)",
+            )[audioSoftMode()]
+        }) {
+            prefs().edit().putInt(PREF_AUDIO_SOFT, (audioSoftMode() + 1) % 4).commit()
             restartGame()
         },
         GameMenu.Item({ "Buffer de audio: " + listOf("normal", "grande", "enorme")[audioBuf()] }) {
@@ -862,11 +869,13 @@ class GameActivity : ComponentActivity() {
     private fun audioMode() = prefs().getInt(PREF_AUDIO_MODE, 0).coerceIn(0, 2)
 
     private fun audioApi() = prefs().getInt(PREF_AUDIO_API, 0).coerceIn(0, 1)
-    private fun audioSoftMode() = prefs().getInt(PREF_AUDIO_SOFT, 0).coerceIn(0, 2)
-    private fun audioSoftOn(): Boolean = when (audioSoftMode()) {
-        1 -> true
-        2 -> false
-        else -> isHeavySystem()
+    /** 0 auto, 1 estirar (tono normal), 2 seguir (tono mas grave), 3 cortar (sin ajuste). */
+    private fun audioSoftMode() = prefs().getInt(PREF_AUDIO_SOFT, 0).coerceIn(0, 3)
+    private fun audioSoftEnv(): String = when (audioSoftMode()) {
+        1 -> "2"
+        2 -> "1"
+        3 -> "0"
+        else -> if (isHeavySystem()) "2" else "0"
     }
     private fun audioBuf() = prefs().getInt(PREF_AUDIO_BUF, 0).coerceIn(0, 2)
 

@@ -24,6 +24,7 @@
 #include <oboe/FifoBuffer.h>
 
 #include "resamplers/linearresampler.h"
+#include "wsola.h"
 
 namespace libretrodroid {
 
@@ -94,6 +95,8 @@ private:
     double maxpEff = 0.003;
     double maxiEff = 0.02;
     int32_t temporaryBufferSize = 0;
+    bool stretchMode = false;
+    std::unique_ptr<Stretcher> stretcher = nullptr;
 
     std::unique_ptr<AudioLatencySettings> audioLatencySettings;
 };

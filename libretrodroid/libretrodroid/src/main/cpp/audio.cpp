@@ -32,13 +32,22 @@ Audio::Audio(int32_t sampleRate, double refreshRate, bool preferLowLatencyAudio)
     inputSampleRate = sampleRate;
 
     // "Audio suave": el audio puede seguir la velocidad real del emulador (hasta ~25%) en lugar de quedarse sin datos.
+    // RAINEY_AUDIO_SOFT: 0 = como el original, 1 = el audio sigue la velocidad (tono mas grave),
+    // 2 = estiramiento que conserva el tono (las voces suenan normales aunque el juego vaya lento).
     const char *soft = getenv("RAINEY_AUDIO_SOFT");
     if (soft != nullptr && soft[0] == '1') {
         kpEff = 0.05;
         kiEff = 0.0006;
         maxpEff = 0.2;
         maxiEff = 0.6;
-        LOGI("Audio suave activado");
+        LOGI("Audio suave: sigue la velocidad");
+    } else if (soft != nullptr && soft[0] == '2') {
+        kpEff = 0.1;
+        kiEff = 0.004;
+        maxpEff = 0.2;
+        maxiEff = 0.6;
+        stretchMode = true;
+        LOGI("Audio suave: estiramiento con tono fijo");
     }
 
     audioLatencySettings = findBestLatencySettings(preferLowLatencyAudio);
@@ -76,6 +85,9 @@ bool Audio::initializeStream() {
         temporaryAudioBuffer = std::unique_ptr<int16_t[]>(new int16_t[audioBufferSize]);
         temporaryBufferSize = audioBufferSize;
         latencyTuner = std::make_unique<oboe::LatencyTuner>(*stream);
+        if (stretchMode) {
+            stretcher = std::make_unique<Stretcher>(inputSampleRate, stream->getSampleRate());
+        }
         return true;
     } else {
         LOGE("Failed to create stream. Error: %s", oboe::convertToText(result));
@@ -135,6 +147,20 @@ void Audio::setPlaybackSpeed(const double newPlaybackSpeed) {
 }
 
 oboe::DataCallbackResult Audio::onAudioReady(oboe::AudioStream *oboeStream, void *audioData, int32_t numFrames) {
+    if (stretchMode && stretcher != nullptr) {
+        auto pull = [this](int16_t *dst, int n) -> int {
+            int32_t got = fifoBuffer->readNow(dst, n * 2);
+            got = std::clamp(got, 0, n * 2) & ~1;
+            return got / 2;
+        };
+        auto ratio = [this]() -> double {
+            return computeDynamicBufferConversionFactor(0.001 * stretcher->blockFrames()) * playbackSpeed;
+        };
+        stretcher->process(pull, ratio, reinterpret_cast<int16_t *>(audioData), numFrames);
+        latencyTuner->tune();
+        return oboe::DataCallbackResult::Continue;
+    }
+
     double dynamicBufferFactor = computeDynamicBufferConversionFactor(0.001 * numFrames);
     double finalConversionFactor = baseConversionFactor * dynamicBufferFactor * playbackSpeed;
 
