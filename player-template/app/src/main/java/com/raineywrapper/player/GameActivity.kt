@@ -87,6 +87,7 @@ class GameActivity : ComponentActivity() {
         private const val PREF_DS_WFC = "ds_wfc_server"
         private const val PREF_DS_ONE = "ds_one_screen"
         private const val PREF_SCREEN_SIZE = "screen_size"
+        private const val PREF_RES_SCALE = "res_scale"
     }
 
     private lateinit var container: FrameLayout
@@ -326,6 +327,9 @@ class GameActivity : ComponentActivity() {
             gameParams(dsSplit),
         )
         applyStretch(view, dsSplit)
+        view.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            if (r - l != lastResW || b - t != lastResH) applyResScale(view)
+        }
 
         overlay = TouchOverlay(this, TouchOverlay.layoutFor(config.system, startedWiiController),
             onKey = { action, key ->
@@ -624,6 +628,12 @@ class GameActivity : ComponentActivity() {
         GameMenu.Item({ "Tamano de pantalla: " + screenSizeLabel() }) {
             prefs().edit().putInt(PREF_SCREEN_SIZE, (screenSize() + 1) % 5).commit()
             restartGame()
+        },
+        GameMenu.Item({ "Resolucion de pantalla: " + resScalePct() + "%" }) {
+            prefs().edit().putInt(PREF_RES_SCALE, (resScale() + 1) % 4).commit()
+            lastResW = 0
+            retroView?.let { applyResScale(it) }
+            menu.refresh()
         },
         GameMenu.Item({ "Mi dispositivo" }) { showDeviceInfo() },
         GameMenu.Item({ "Modo ligero: " + (if (liteMode()) "si" else "no") }) {
@@ -967,6 +977,30 @@ class GameActivity : ComponentActivity() {
         out.recycle()
         if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) miniTouch = false
         return r
+    }
+
+    private var lastResW = 0
+    private var lastResH = 0
+
+    private fun resScale() = prefs().getInt(PREF_RES_SCALE, 0).coerceIn(0, 3)
+
+    private fun resScalePct() = listOf(100, 75, 60, 50)[resScale()]
+
+    /** Dibuja el juego en una superficie mas chica (se estira al tamano de la pantalla): menos trabajo para la GPU. */
+    private fun applyResScale(view: GLRetroView) {
+        try {
+            val w = view.width
+            val h = view.height
+            if (w < 2 || h < 2) return
+            lastResW = w
+            lastResH = h
+            if (resScale() == 0) {
+                view.holder.setSizeFromLayout()
+            } else {
+                val p = resScalePct() / 100f
+                view.holder.setFixedSize(maxOf(2, (w * p).toInt()), maxOf(2, (h * p).toInt()))
+            }
+        } catch (e: Exception) { }
     }
 
     private fun screenSize() = prefs().getInt(PREF_SCREEN_SIZE, if (isDualScreen()) 4 else 0).coerceIn(0, 4)
