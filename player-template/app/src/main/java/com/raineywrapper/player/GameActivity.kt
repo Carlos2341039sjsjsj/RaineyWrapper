@@ -85,6 +85,8 @@ class GameActivity : ComponentActivity() {
         private const val PREF_DS_PERF = "ds_perf_high"
         private const val PREF_DS_SOUND = "ds_sound_level"
         private const val PREF_DS_WFC = "ds_wfc_server"
+        private const val PREF_DS_ONE = "ds_one_screen"
+        private const val PREF_SCREEN_SIZE = "screen_size"
     }
 
     private lateinit var container: FrameLayout
@@ -311,9 +313,9 @@ class GameActivity : ComponentActivity() {
         val dsSplit = dsSplit()
         container.addView(
             view,
-            if (dsSplit != null) FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dsSplit.first, Gravity.TOP)
-            else FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+            gameParams(dsSplit),
         )
+        applyStretch(view, dsSplit)
 
         overlay = TouchOverlay(this, TouchOverlay.layoutFor(config.system, startedWiiController),
             onKey = { action, key ->
@@ -435,7 +437,7 @@ class GameActivity : ComponentActivity() {
             Variable("melonds_jit_fast_memory", "enabled"),
             Variable("melonds_jit_branch_optimisations", "enabled"),
             Variable("melonds_jit_literal_optimisations", "enabled"),
-        ) else emptyArray<Variable>()) + dsSoundVars() + arrayOf(Variable("melonds_firmware_wfc_dns", dsWfcValue()))
+        ) else emptyArray<Variable>()) + dsSoundVars() + dsOneVars() + arrayOf(Variable("melonds_firmware_wfc_dns", dsWfcValue()))
         else -> emptyArray()
     }
 
@@ -605,6 +607,14 @@ class GameActivity : ComponentActivity() {
             prefs().edit().putBoolean(PREF_DS_LAND, !dsLandscape()).commit()
             restartGame()
         }.takeIf { isDualScreen() },
+        GameMenu.Item({ "Pantalla DS/3DS: " + dsOneLabel() }) {
+            prefs().edit().putInt(PREF_DS_ONE, (dsOne() + 1) % 3).commit()
+            restartGame()
+        }.takeIf { isDualScreen() },
+        GameMenu.Item({ "Tamano de pantalla: " + screenSizeLabel() }) {
+            prefs().edit().putInt(PREF_SCREEN_SIZE, (screenSize() + 1) % 5).commit()
+            restartGame()
+        },
         GameMenu.Item({ "Mi dispositivo" }) { showDeviceInfo() },
         GameMenu.Item({ "Modo ligero: " + (if (liteMode()) "si" else "no") }) {
             setLite(!liteMode())
@@ -770,7 +780,12 @@ class GameActivity : ComponentActivity() {
         val w = minOf(dm.widthPixels, dm.heightPixels)
         val h = maxOf(dm.widthPixels, dm.heightPixels)
         // DS: dos pantallas de 256x192 (2:3). 3DS: 400x240 sobre 320x240 (5:6).
-        val ratio = if (config.system == "3ds") 6f / 5f else 3f / 2f
+        val ratio = when {
+            dsOne() == 1 && config.system == "3ds" -> 3f / 5f
+            dsOne() != 0 -> 3f / 4f
+            config.system == "3ds" -> 6f / 5f
+            else -> 3f / 2f
+        }
         val gameH = minOf((w * ratio).toInt(), h * 62 / 100)
         return gameH to (h - gameH)
     }
@@ -867,6 +882,71 @@ class GameActivity : ComponentActivity() {
 
     private fun dsLandscape() = prefs().getBoolean(PREF_DS_LAND, false)
 
+    /** 0 ambas pantallas, 1 solo la de arriba, 2 solo la de abajo (DS y 3DS). */
+    private fun dsOne() = if (isDualScreen()) prefs().getInt(PREF_DS_ONE, 0).coerceIn(0, 2) else 0
+
+    private fun dsOneLabel() = listOf("ambas", "solo arriba", "solo abajo")[dsOne()]
+
+    /** Una sola pantalla en melonDS (nombres/valores sacados de `strings` del nucleo). */
+    private fun dsOneVars(): Array<Variable> = when (dsOne()) {
+        1 -> arrayOf(Variable("melonds_number_of_screen_layouts", "1"), Variable("melonds_screen_layout1", "top"))
+        2 -> arrayOf(Variable("melonds_number_of_screen_layouts", "1"), Variable("melonds_screen_layout1", "bottom"))
+        else -> emptyArray()
+    }
+
+    private fun screenSize() = prefs().getInt(PREF_SCREEN_SIZE, 0).coerceIn(0, 4)
+
+    private fun screenSizeLabel() =
+        listOf("normal", "grande (+15%)", "mas grande (+30%)", "llenar (recorta bordes)", "estirar (deforma)")[screenSize()]
+
+    /** Proporcion aproximada de la imagen del juego (ancho/alto), para "llenar" y "estirar". */
+    private fun contentAspect(): Float = when (config.system) {
+        "nds" -> if (dsOne() != 0) 4f / 3f else if (dsLandscape()) 8f / 3f else 2f / 3f
+        "3ds" -> when (dsOne()) {
+            1 -> 5f / 3f
+            2 -> 4f / 3f
+            else -> if (dsLandscape()) 3f else 5f / 6f
+        }
+        "psp" -> 16f / 9f
+        "gba" -> 3f / 2f
+        "gb", "gbc" -> 10f / 9f
+        "gb2" -> 20f / 9f
+        else -> 4f / 3f
+    }
+
+    /** Vista del juego: normal, o mas grande que la pantalla (el exceso se recorta) para llenarla. */
+    private fun gameParams(dsSplit: Pair<Int, Int>?): FrameLayout.LayoutParams {
+        if (dsSplit != null) return FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dsSplit.first, Gravity.TOP)
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        val s = when (screenSize()) {
+            1 -> 1.15f
+            2 -> 1.30f
+            3 -> {
+                val sa = w / h
+                val ca = contentAspect()
+                maxOf(sa / ca, ca / sa).coerceIn(1f, 3f)
+            }
+            else -> 1f
+        }
+        if (s <= 1.001f) {
+            return FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        }
+        return FrameLayout.LayoutParams((w * s).toInt(), (h * s).toInt(), Gravity.CENTER)
+    }
+
+    /** "Estirar": agranda la imagen en un solo eje hasta tocar los bordes (deforma un poco; no en DS/3DS por el toque). */
+    private fun applyStretch(view: View, dsSplit: Pair<Int, Int>?) {
+        if (screenSize() != 4 || dsSplit != null || isDualScreen()) return
+        try {
+            val dm = resources.displayMetrics
+            val sa = dm.widthPixels.toFloat() / dm.heightPixels.toFloat()
+            val ca = contentAspect()
+            if (sa > ca) view.scaleX = sa / ca else view.scaleY = ca / sa
+        } catch (e: Exception) { }
+    }
+
     /** Sonido DS: 0 Estable (None, 10-bit: lo mas liviano, suena seco), 1 Equilibrado (Cosine, 16-bit), 2 Calidad (Cubic, 16-bit). */
     private fun dsSoundLevel() = prefs().getInt(PREF_DS_SOUND, 1).coerceIn(0, 2)
 
@@ -948,8 +1028,10 @@ class GameActivity : ComponentActivity() {
      */
     private fun azaharExtra(): Array<Variable> {
         val v = mutableListOf(
-            Variable("citra_layout_option", if (dsLandscape()) "Side by Side" else "Default Top-Bottom Screen"),
+            Variable("citra_layout_option",
+                if (dsOne() != 0) "Single Screen Only" else if (dsLandscape()) "Side by Side" else "Default Top-Bottom Screen"),
         )
+        if (dsOne() != 0) v += Variable("citra_swap_screen", if (dsOne() == 1) "Top Screen" else "Bottom Screen")
         v += Variable("citra_use_disk_shader_cache", "enabled")
         azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
         v += Variable("citra_audio_emulation", "hle")
