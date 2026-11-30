@@ -23,6 +23,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -570,6 +571,7 @@ class GameActivity : ComponentActivity() {
         },
         GameMenu.Item({ "Save state" }, { gameRunning }) { saveState() },
         GameMenu.Item({ "Load state" }, { gameRunning && saves.hasState() }) { loadState() },
+        GameMenu.Item({ "Partidas guardadas (ranuras y copia)" }, { gameRunning }) { showSlots() },
         GameMenu.Item({ "Reset game" }, { gameRunning }) {
             retroView?.reset(false)
             closeMenu()
@@ -1880,18 +1882,118 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    /** Dialogo de partidas: 3 ranuras (guardar, cargar, borrar) y copia de seguridad (exportar, importar). */
+    private fun showSlots() {
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(14), px(12), px(14), px(8))
+            setBackgroundColor(0xFF1E1F2B.toInt())
+        }
+        var dialog: android.app.AlertDialog? = null
+        val fmt = java.text.SimpleDateFormat("d MMM · HH:mm", java.util.Locale.getDefault())
+        fun chip(text: String, on: Boolean, action: () -> Unit) = TextView(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            alpha = if (on) 1f else 0.35f
+            setPadding(px(12), px(7), px(12), px(7))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = px(10).toFloat()
+                setColor(0x33FFFFFF)
+            }
+            isEnabled = on
+            setOnClickListener { action() }
+        }
+        fun box(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(12), px(10), px(12), px(10))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = px(14).toFloat()
+                setColor(0x22FFFFFF)
+                setStroke(px(1), 0x33FFFFFF)
+            }
+        }
+        fun add(parent: LinearLayout, v: View) = parent.addView(v, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8) })
+        root.addView(TextView(this).apply {
+            text = "Partidas guardadas"
+            setTextColor(Color.WHITE)
+            textSize = 19f
+            setPadding(0, 0, 0, px(10))
+        })
+        for (slot in 1..3) {
+            val has = saves.hasState(slot)
+            val card = box()
+            card.addView(TextView(this).apply {
+                text = "Ranura $slot"
+                setTextColor(Color.WHITE)
+                textSize = 15f
+            })
+            card.addView(TextView(this).apply {
+                text = if (has) fmt.format(java.util.Date(saves.stateTime(slot))) + " · " + (saves.stateSize(slot) / 1024) + " KB" else "Vacia"
+                setTextColor(0x99FFFFFF.toInt())
+                textSize = 12f
+                setPadding(0, px(2), 0, px(8))
+            })
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(chip(if (has) "Guardar (reemplaza)" else "Guardar aqui", true) { dialog?.dismiss(); saveState(slot) })
+            row.addView(chip("Cargar", has) { dialog?.dismiss(); loadState(slot) },
+                LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
+            row.addView(chip("Borrar", has) {
+                saves.deleteState(slot)
+                dialog?.dismiss()
+                showSlots()
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
+            card.addView(row)
+            add(root, card)
+        }
+        root.addView(TextView(this).apply {
+            text = "COPIA DE SEGURIDAD"
+            setTextColor(0x99FFFFFF.toInt())
+            textSize = 11f
+            setPadding(0, px(6), 0, px(6))
+        })
+        val backup = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        backup.addView(chip("Exportar a Descargas", true) {
+            dialog?.dismiss()
+            retroView?.let { v -> runCatching { saves.writeSram(v.serializeSRAM(false)) } }
+            lifecycleScope.launch {
+                val msg = withContext(Dispatchers.IO) { saves.exportAll(this@GameActivity, packageName.removePrefix("com.raineywrapper.")) }
+                Toast.makeText(this@GameActivity, msg, Toast.LENGTH_LONG).show()
+            }
+        })
+        backup.addView(chip("Importar archivo", true) {
+            dialog?.dismiss()
+            closeMenu()
+            pickSave.launch(arrayOf("*/*"))
+        }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
+        root.addView(backup)
+        root.addView(TextView(this).apply {
+            text = "Los archivos son game.srm (partida del juego) y game.state, game.state2, game.state3. " +
+                "Importa uno con el mismo nombre para cargarlo."
+            setTextColor(0x88FFFFFF.toInt())
+            textSize = 11f
+            setPadding(0, px(8), 0, 0)
+        })
+        dialog = android.app.AlertDialog.Builder(this)
+            .setView(ScrollView(this).apply { addView(root) })
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
     // While the menu is open the GL thread is paused, so states are read and
     // written directly rather than queued onto the emulation thread.
-    private fun saveState() {
+    private fun saveState(slot: Int = 1) {
         val view = retroView ?: return
-        val ok = runCatching { saves.writeState(view.serializeState(false)) }.getOrDefault(false)
+        val ok = runCatching { saves.writeState(slot, view.serializeState(false)) }.getOrDefault(false)
         toast(if (ok) "State saved" else "Couldn't save state")
         closeMenu()
     }
 
-    private fun loadState() {
+    private fun loadState(slot: Int = 1) {
         val view = retroView ?: return
-        val data = saves.readState()
+        val data = saves.readState(slot)
         val ok = data != null && runCatching { view.unserializeState(data, false) }.getOrDefault(false)
         toast(if (ok) "State loaded" else "Couldn't load state")
         closeMenu()

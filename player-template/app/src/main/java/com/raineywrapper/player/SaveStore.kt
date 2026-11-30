@@ -1,6 +1,10 @@
 package com.raineywrapper.player
 
+import android.content.ContentValues
 import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Log
 import java.io.File
 
@@ -27,6 +31,51 @@ class SaveStore(context: Context) {
     fun readState(): ByteArray? = stateFile.readIfPresent()
 
     fun writeState(bytes: ByteArray) = write(stateFile, bytes)
+
+    /** Ranuras de savestate: 1 es el archivo de siempre (game.state); 2 y 3 son game.state2 y game.state3. */
+    private fun slotFile(slot: Int) = if (slot <= 1) stateFile else File(savesDir, "game.state$slot")
+
+    fun hasState(slot: Int) = slotFile(slot).let { it.exists() && it.length() > 0 }
+
+    fun readState(slot: Int): ByteArray? = slotFile(slot).readIfPresent()
+
+    fun writeState(slot: Int, bytes: ByteArray) = write(slotFile(slot), bytes)
+
+    fun stateTime(slot: Int): Long = if (hasState(slot)) slotFile(slot).lastModified() else 0L
+
+    fun stateSize(slot: Int): Long = if (hasState(slot)) slotFile(slot).length() else 0L
+
+    fun deleteState(slot: Int) = slotFile(slot).delete()
+
+    /** Copia las partidas (game.srm y las ranuras) a Descargas/RaineyWrapper/<carpeta>. Devuelve un mensaje. */
+    fun exportAll(context: Context, folder: String): String {
+        val files = savesDir.listFiles { f ->
+            f.isFile && f.length() > 0 && (f.name == "game.srm" || f.name.startsWith("game.state")) && !f.name.endsWith(".tmp")
+        }.orEmpty()
+        if (files.isEmpty()) return "No hay partidas para exportar"
+        var count = 0
+        for (f in files) {
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/RaineyWrapper/$folder")
+                    }
+                    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: continue
+                    context.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } }
+                } else {
+                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "RaineyWrapper/$folder")
+                    dir.mkdirs()
+                    f.copyTo(File(dir, f.name), overwrite = true)
+                }
+                count++
+            } catch (e: Exception) {
+                Log.e("RaineyWrapper", "Failed to export ${f.name}", e)
+            }
+        }
+        return if (count > 0) "OK: $count archivo(s) en Descargas/RaineyWrapper/$folder" else "No se pudo exportar"
+    }
 
     private fun File.readIfPresent() = takeIf { it.exists() && it.length() > 0 }?.readBytes()
 
@@ -60,6 +109,13 @@ class SaveStore(context: Context) {
             stateFile.delete()
             pendingState.renameTo(stateFile)
         }
+        for (n in 2..3) {
+            val pending = File(savesDir, "import.state$n")
+            if (pending.exists()) {
+                slotFile(n).delete()
+                pending.renameTo(slotFile(n))
+            }
+        }
     }
 
     /** Returns a message; it starts with "OK" when something was imported. */
@@ -73,6 +129,7 @@ class SaveStore(context: Context) {
         val target = when (ext) {
             "srm", "sav" -> File(savesDir, "import.srm")
             "state" -> File(savesDir, "import.state")
+            "state2", "state3" -> File(savesDir, "import.$ext")
             else -> return "Archivo no soportado (usa .srm, .sav o .state)"
         }
         val tmp = File(savesDir, target.name + ".tmp")

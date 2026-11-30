@@ -121,24 +121,41 @@ class ConvertActivity : GamepadActivity() {
             .firstOrNull { it.ext in IMAGE_EXTENSIONS && it.nameWithoutExtension.lowercase() in stems }
     }
 
+    private fun twoLine(title: String, sub: String): CharSequence = android.text.SpannableStringBuilder(title + "\n" + sub).apply {
+        setSpan(android.text.style.RelativeSizeSpan(0.82f), title.length + 1, length, 0)
+        setSpan(android.text.style.ForegroundColorSpan(Palette.SUBTLE), title.length + 1, length, 0)
+    }
+
+    private fun cardBg(on: Boolean) = android.graphics.drawable.GradientDrawable().apply {
+        cornerRadius = dp(14).toFloat()
+        setColor(if (on) android.graphics.Color.argb(46, 94, 130, 255) else android.graphics.Color.argb(18, 255, 255, 255))
+        setStroke(dp(1), if (on) android.graphics.Color.rgb(126, 160, 255) else android.graphics.Color.argb(40, 255, 255, 255))
+    }
+
     private fun buildForm() {
         form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(16), dp(24), dp(24))
         }
-        setContentView(ScrollView(this).apply { addView(form) })
+        setContentView(ScrollView(this).apply {
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(android.graphics.Color.rgb(43, 48, 82), android.graphics.Color.rgb(27, 28, 42), android.graphics.Color.rgb(18, 18, 24)),
+            )
+            addView(form)
+        })
 
-        form.addView(label("Convert game", 22f))
+        form.addView(label("Convertir juego", 22f))
         form.addView(label(romFile.absolutePath, 13f, Palette.SUBTLE).apply { setPadding(0, dp(2), 0, dp(14)) })
 
         // Icon + title side by side; handhelds are landscape.
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val iconCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        iconView = ImageView(this)
+        iconView = ImageView(this).apply { elevation = dp(8).toFloat() }
         iconCol.addView(iconView, LinearLayout.LayoutParams(dp(112), dp(112)))
         iconNote = label("", 12f, Palette.SUBTLE).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0) }
         iconCol.addView(iconNote, LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.WRAP_CONTENT))
-        iconCol.addView(button("Choose image…") {
+        iconCol.addView(button("Elegir imagen…") {
             pickImage.launch(
                 Intent(this, BrowserActivity::class.java)
                     .putExtra(BrowserActivity.EXTRA_PICK_IMAGE, true)
@@ -148,7 +165,7 @@ class ConvertActivity : GamepadActivity() {
         top.addView(iconCol)
 
         val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, 0, 0) }
-        fields.addView(label("Title", 14f, Palette.SUBTLE))
+        fields.addView(label("Titulo", 14f, Palette.SUBTLE))
         titleInput = EditText(this).apply {
             setText(titleFromFileName(source.displayName))
             setTextColor(Palette.TEXT)
@@ -166,7 +183,7 @@ class ConvertActivity : GamepadActivity() {
         }
         fields.addView(titleInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        fields.addView(label("System", 14f, Palette.SUBTLE).apply { setPadding(0, dp(10), 0, 0) })
+        fields.addView(label("Sistema", 14f, Palette.SUBTLE).apply { setPadding(0, dp(10), 0, 0) })
         systemSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@ConvertActivity, android.R.layout.simple_spinner_dropdown_item, systems.map { it.name })
             setSelection(systems.indexOf(source.system).coerceAtLeast(0))
@@ -182,7 +199,7 @@ class ConvertActivity : GamepadActivity() {
             }
         }
         fields.addView(systemSpinner)
-        emulatorLabel = label("Emulator", 14f, Palette.SUBTLE).apply { setPadding(0, dp(10), 0, 0) }
+        emulatorLabel = label("Emulador", 14f, Palette.SUBTLE).apply { setPadding(0, dp(10), 0, 0) }
         fields.addView(emulatorLabel)
         emulatorSpinner = Spinner(this).apply {
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -206,25 +223,33 @@ class ConvertActivity : GamepadActivity() {
         form.addView(top)
 
         form.addView(patchSection())
-        storageLabel = label("Storage", 14f, Palette.SUBTLE).apply { setPadding(0, dp(16), 0, 0) }
+        storageLabel = label("ALMACENAMIENTO", 12f, Palette.SUBTLE).apply { setPadding(0, dp(16), 0, 0) }
         form.addView(storageLabel)
         val group = RadioGroup(this)
         storageGroup = group
         embedRadio = RadioButton(this).apply {
             id = View.generateViewId()
-            text = "Put the game inside the app (works on its own; uses extra space)"
+            text = twoLine("Guardar el juego dentro de la app", "Funciona solo; usa mas espacio")
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             setTextColor(Palette.TEXT)
         }
         linkRadio = RadioButton(this).apply {
             id = View.generateViewId()
-            text = "Play from where the file is now (small app; keep the file in place)"
+            text = twoLine("Jugar desde donde esta el archivo", "App pequena; deja el archivo en su lugar")
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             setTextColor(Palette.TEXT)
         }
-        group.addView(embedRadio)
-        group.addView(linkRadio)
-        group.setOnCheckedChangeListener { _, _ -> refreshInfo() }
+        group.addView(embedRadio, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8); bottomMargin = dp(8) })
+        group.addView(linkRadio, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
+        group.setOnCheckedChangeListener { _, _ ->
+            embedRadio.background = cardBg(embedRadio.isChecked)
+            linkRadio.background = cardBg(linkRadio.isChecked)
+            refreshInfo()
+        }
         form.addView(group)
         applyStorageDefault()
+        embedRadio.background = cardBg(embedRadio.isChecked)
+        linkRadio.background = cardBg(linkRadio.isChecked)
         saveCopyCheck = android.widget.CheckBox(this).apply {
             text = "Guardar tambien una copia del APK en Descargas (respaldo)"
             setTextColor(Palette.TEXT)
@@ -234,7 +259,24 @@ class ConvertActivity : GamepadActivity() {
         info = label("", 14f, Palette.SUBTLE).apply { setPadding(0, dp(10), 0, dp(10)) }
         form.addView(info)
 
-        convertButton = button("Convert and install", primary = true) { startConversion() }
+        convertButton = button("Convertir e instalar", primary = true) { startConversion() }.apply {
+            val r = dp(16).toFloat()
+            val grad = { a: Int, b: Int ->
+                android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(a, b),
+                ).apply { cornerRadius = r }
+            }
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(
+                    intArrayOf(-android.R.attr.state_enabled),
+                    android.graphics.drawable.GradientDrawable().apply { setColor(android.graphics.Color.rgb(36, 36, 40)); cornerRadius = r },
+                )
+                val focused = grad(android.graphics.Color.rgb(110, 150, 255), android.graphics.Color.rgb(140, 110, 255)).apply { setStroke(dp(3), android.graphics.Color.WHITE) }
+                addState(intArrayOf(android.R.attr.state_focused), focused)
+                addState(intArrayOf(android.R.attr.state_pressed), focused)
+                addState(intArrayOf(), grad(android.graphics.Color.rgb(91, 124, 255), android.graphics.Color.rgb(122, 91, 255)))
+            }
+        }
         form.addView(convertButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)))
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { visibility = View.GONE; max = 1000 }
@@ -356,7 +398,7 @@ class ConvertActivity : GamepadActivity() {
         val lines = mutableListOf<String>()
         lines += "App: $appId"
         val installed = runCatching { packageManager.getPackageInfo(appId, 0) }.isSuccess
-        if (installed) lines += "Already installed — it will be updated and its saves kept."
+        if (installed) lines += "Ya esta instalada: se actualiza y se conservan sus partidas."
         if (source.system.biosRequired) {
             val bios = findBios(source.file, source.system)
             lines += if (bios.isEmpty()) {
@@ -384,10 +426,10 @@ class ConvertActivity : GamepadActivity() {
         } else if (embedRadio.isChecked) {
             val need = Converter.spaceNeeded(source, true)
             val free = Converter.freeSpace(this)
-            lines += "Needs about ${formatSize(need)} free while converting (${formatSize(free)} available)."
-            if (free < need) lines += "⚠ Not enough space. Choose \"Play from where the file is now\"."
+            lines += "Necesita unos ${formatSize(need)} libres para convertir (${formatSize(free)} disponibles)."
+            if (free < need) lines += "⚠ No hay espacio suficiente. Elige \"Jugar desde donde esta el archivo\"."
         } else {
-            lines += "The game will ask once for file access, then read ${romFile.name} from its current folder."
+            lines += "El juego pedira acceso a archivos una vez y leera ${romFile.name} desde su carpeta actual."
         }
         info.text = lines.joinToString("\n")
     }
