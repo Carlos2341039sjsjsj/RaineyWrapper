@@ -81,6 +81,8 @@ class GameActivity : ComponentActivity() {
         private const val PREF_LITE = "lite_mode"
         private const val PREF_SUSTAINED = "sustained_perf"
         private const val PREF_LITE_ASKED = "lite_asked"
+        private const val PREF_GPU_TIER = "gpu_tier"
+        private const val PREF_LITE_PLUS = "lite_plus"
         private const val PREF_DS_LAND = "ds_landscape"
         private const val PREF_DS_PERF = "ds_perf_high"
         private const val PREF_DS_SOUND = "ds_sound_level"
@@ -313,7 +315,7 @@ class GameActivity : ComponentActivity() {
             android.system.Os.setenv("RAINEY_MINI_Y", prefs().getFloat(PREF_MINI_Y, -1f).toString(), true)
         } catch (e: Exception) { }
         try {
-            android.system.Os.setenv("RAINEY_MINI_FILL", if (dsOne() == 3 && screenSize() != 0) "1" else "0", true)
+            android.system.Os.setenv("RAINEY_MINI_FILL", if (dsOne() == 3 && screenSize() != 0 && !litePlusWeak()) "1" else "0", true)
         } catch (e: Exception) { }
         try {
             android.system.Os.setenv(
@@ -666,6 +668,10 @@ class GameActivity : ComponentActivity() {
             Toast.makeText(this, "Reinicia el juego para aplicar", Toast.LENGTH_LONG).show()
             menu.refresh()
         }.takeIf { config.system in listOf("psp", "wii", "gamecube", "gc", "3ds", "nds", "n64") },
+        GameMenu.Item({ "Ligero extra (segun tu GPU): " + (if (prefs().getBoolean(PREF_LITE_PLUS, false)) "si" else "no") }) {
+            prefs().edit().putBoolean(PREF_LITE_PLUS, !prefs().getBoolean(PREF_LITE_PLUS, false)).commit()
+            restartGame()
+        }.takeIf { liteMode() && config.system in listOf("3ds", "nds") },
         GameMenu.Item({ "Rendimiento sostenido: " + (if (sustained()) "si" else "no") }) {
             prefs().edit().putBoolean(PREF_SUSTAINED, !sustained()).commit()
             applySustained()
@@ -848,6 +854,30 @@ class GameActivity : ComponentActivity() {
 
     private fun liteMode() = prefs().getBoolean(PREF_LITE, false)
 
+    /** Nivel de GPU (0 muy debil .. 4 tope) leido la primera vez; -1 si todavia no se pudo leer. */
+    private fun gpuTier() = prefs().getInt(PREF_GPU_TIER, -1)
+
+    /**
+     * "Ligero extra": ajustes que dependen del nivel de GPU, solo con el modo ligero activo (idea del perfil de GPU
+     * de Dragon Rage). Nivel desconocido se trata como debil (1). Nivel 0: 75% de resolucion y 3DS al 70% de reloj;
+     * nivel 0 y 1: sin relleno de bordes y sin filtro de texturas en 3DS.
+     */
+    private fun litePlus() = liteMode() && prefs().getBoolean(PREF_LITE_PLUS, false)
+
+    private fun litePlusWeak() = litePlus() && (gpuTier() < 0 || gpuTier() <= 1)
+
+    private fun litePlusVeryWeak() = litePlus() && gpuTier() == 0
+
+    /** Guarda el nivel de GPU una sola vez (la lectura usa un contexto GL temporal). */
+    private fun rememberGpuTier() {
+        if (gpuTier() >= 0) return
+        lifecycleScope.launch {
+            val gpu = withContext(Dispatchers.Default) { DeviceProfile.gpuName() }
+            val t = DeviceProfile.fullTier(gpu)
+            if (t >= 0) prefs().edit().putInt(PREF_GPU_TIER, t.coerceIn(0, 4)).apply()
+        }
+    }
+
     private fun dolphinClock() = prefs().getInt(PREF_DOLPHIN_CLOCK, 0).coerceIn(0, 3)
 
     /** dolphin_cpu_clock_rate: null = el valor normal del nucleo (100%). Los valores siguen el estilo "80%" de Azahar. */
@@ -867,6 +897,7 @@ class GameActivity : ComponentActivity() {
             val text = "GPU: " + (gpu ?: "no se pudo leer") + "\n" +
                 "Nivel: " + DeviceProfile.describe(gpu) + "\n" +
                 "Modo ligero sugerido: " + (if (level in 0..1) "si" else "no") + weak + "\n" +
+                "Ligero extra: " + (if (litePlus()) "si" else "no") + " (nivel guardado: " + gpuTier() + ")\n" +
                 "Equipo: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "\n" +
                 "Chip: " + soc + "\n" +
                 "Android: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")\n" +
@@ -1134,7 +1165,7 @@ class GameActivity : ComponentActivity() {
     private var lastResW = 0
     private var lastResH = 0
 
-    private fun resScale() = prefs().getInt(PREF_RES_SCALE, 0).coerceIn(0, 3)
+    private fun resScale() = maxOf(prefs().getInt(PREF_RES_SCALE, 0).coerceIn(0, 3), if (litePlusVeryWeak()) 1 else 0)
 
     private fun resScalePct() = listOf(100, 75, 60, 50)[resScale()]
 
@@ -1282,7 +1313,8 @@ class GameActivity : ComponentActivity() {
     private fun azaharClock() = prefs().getInt(PREF_3DS_CLOCK, 0).coerceIn(0, 3)
 
     /** null = el valor normal del nucleo (100%). */
-    private fun azaharClockValue(): String? = listOf(null, "80%", "70%", "60%")[azaharClock()]
+    private fun azaharClockValue(): String? =
+        if (azaharClock() <= 1 && litePlusVeryWeak()) "70%" else listOf(null, "80%", "70%", "60%")[azaharClock()]
 
     private fun azaharResLabel() = if (azaharRes() == 0) "1x (Native)" else "${azaharRes() + 1}x"
 
@@ -1298,7 +1330,7 @@ class GameActivity : ComponentActivity() {
         )
         if (dsOne() in 1..2) v += Variable("citra_swap_screen", if (dsOne() == 1) "Top Screen" else "Bottom Screen")
         v += Variable("citra_use_disk_shader_cache", "enabled")
-        azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
+        if (!litePlusWeak()) azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
         v += Variable("citra_audio_emulation", "hle")
         val perf = prefs().getBoolean(PREF_3DS_PERF, false)
         v += Variable("citra_resolution_factor", azaharResLabel())
@@ -1343,10 +1375,11 @@ class GameActivity : ComponentActivity() {
 
     private fun offerLiteMode(next: () -> Unit) {
         if (config.system !in listOf("psp", "wii", "gamecube", "gc", "3ds", "nds", "n64")) { next(); return }
-        if (prefs().getBoolean(PREF_LITE_ASKED, false)) { next(); return }
+        if (prefs().getBoolean(PREF_LITE_ASKED, false)) { rememberGpuTier(); next(); return }
         lifecycleScope.launch {
             val gpu = withContext(Dispatchers.Default) { DeviceProfile.gpuName() }
             val tier = DeviceProfile.tier(gpu)
+            DeviceProfile.fullTier(gpu).let { if (it >= 0) prefs().edit().putInt(PREF_GPU_TIER, it.coerceIn(0, 4)).apply() }
             val heavy = config.system != "psp"
             if (tier > 1 || (tier == 1 && !heavy)) {
                 prefs().edit().putBoolean(PREF_LITE_ASKED, true).apply()
