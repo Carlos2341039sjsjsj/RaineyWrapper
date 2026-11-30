@@ -113,6 +113,8 @@ static int gMiniMode = 0;
 static bool gMiniFill = false;
 static float gMiniW = 0.16f;  // ancho de la mini como fraccion del ancho de la pantalla
 static int gMiniPos = 0;      // 0 arriba der., 1 arriba izq., 2 abajo der., 3 abajo izq.
+static float gMiniX = -1.0f;  // posicion libre (izquierda, 0..1 del ancho); -1 = usar esquina
+static float gMiniY = -1.0f;  // posicion libre (arriba, 0..1 del alto)
 
 static void readMiniMode() {
     const char *e = getenv("RAINEY_MINI");
@@ -122,10 +124,14 @@ static void readMiniMode() {
     const char *mw = getenv("RAINEY_MINI_W");
     if (mw != nullptr) {
         float mv = (float) atof(mw);
-        if (mv >= 0.08f && mv <= 0.40f) gMiniW = mv;
+        if (mv >= 0.08f && mv <= 0.60f) gMiniW = mv;
     }
     const char *mp = getenv("RAINEY_MINI_POS");
     gMiniPos = (mp != nullptr && mp[0] >= '0' && mp[0] <= '3') ? (mp[0] - '0') : 0;
+    const char *mx = getenv("RAINEY_MINI_X");
+    const char *my = getenv("RAINEY_MINI_Y");
+    gMiniX = mx != nullptr ? (float) atof(mx) : -1.0f;
+    gMiniY = my != nullptr ? (float) atof(my) : -1.0f;
 }
 
 // La imagen principal ocupa toda la pantalla (sin franjas), estirada.
@@ -182,8 +188,16 @@ static bool buildMini(const float *v, float *c, float *mt, float *mv, float *e, 
     float h = 2.0f * (pxW * 3.0f / 4.0f) / sh;
     bool right = gMiniPos == 0 || gMiniPos == 2;
     bool top = gMiniPos == 0 || gMiniPos == 1;
-    float xL = right ? 1.0f - w : -1.0f, xR = xL + w;
-    float yT = top ? 1.0f : -1.0f + h, yB = yT - h;
+    float xL = right ? 1.0f - w : -1.0f;
+    float yT = top ? 1.0f : -1.0f + h;
+    if (gMiniX >= 0.0f && gMiniY >= 0.0f) {
+        xL = -1.0f + 2.0f * gMiniX;
+        yT = 1.0f - 2.0f * gMiniY;
+        if (xL > 1.0f - w) xL = 1.0f - w;
+        if (yT < -1.0f + h) yT = -1.0f + h;
+    }
+    float xR = xL + w;
+    float yB = yT - h;
 
     const float vv[12] = {xL, yT, xR, yT, xL, yB, xR, yT, xR, yB, xL, yB};
     const float tt[12] = {tx0, cyMid, tx1, cyMid, tx0, cyBot, tx1, cyMid, tx1, cyBot, tx0, cyBot};

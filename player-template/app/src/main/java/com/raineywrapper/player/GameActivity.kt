@@ -90,6 +90,9 @@ class GameActivity : ComponentActivity() {
         private const val PREF_RES_SCALE = "res_scale"
         private const val PREF_MINI_SIZE = "mini_size"
         private const val PREF_MINI_POS = "mini_pos"
+        private const val PREF_MINI_X = "mini_x"
+        private const val PREF_MINI_Y = "mini_y"
+        private const val PREF_MINI_FW = "mini_fw"
     }
 
     private lateinit var container: FrameLayout
@@ -304,8 +307,10 @@ class GameActivity : ComponentActivity() {
             )
         } catch (e: Exception) { }
         try {
-            android.system.Os.setenv("RAINEY_MINI_W", miniSizes[miniSize()].toString(), true)
+            android.system.Os.setenv("RAINEY_MINI_W", miniWidthFrac().toString(), true)
             android.system.Os.setenv("RAINEY_MINI_POS", miniPos().toString(), true)
+            android.system.Os.setenv("RAINEY_MINI_X", prefs().getFloat(PREF_MINI_X, -1f).toString(), true)
+            android.system.Os.setenv("RAINEY_MINI_Y", prefs().getFloat(PREF_MINI_Y, -1f).toString(), true)
         } catch (e: Exception) { }
         try {
             android.system.Os.setenv("RAINEY_MINI_FILL", if (dsOne() == 3 && screenSize() != 0) "1" else "0", true)
@@ -636,12 +641,18 @@ class GameActivity : ComponentActivity() {
             restartGame()
         },
         GameMenu.Item({ "Mini pantalla tamano: " + (miniSizes[miniSize()] * 100).toInt() + "%" }) {
-            prefs().edit().putInt(PREF_MINI_SIZE, (miniSize() + 1) % miniSizes.size).commit()
+            prefs().edit().putInt(PREF_MINI_SIZE, (miniSize() + 1) % miniSizes.size)
+                .remove(PREF_MINI_X).remove(PREF_MINI_Y).remove(PREF_MINI_FW).commit()
             restartGame()
         }.takeIf { isDualScreen() && dsOne() == 3 },
         GameMenu.Item({ "Mini pantalla posicion: " + listOf("arriba derecha", "arriba izquierda", "abajo derecha", "abajo izquierda")[miniPos()] }) {
-            prefs().edit().putInt(PREF_MINI_POS, (miniPos() + 1) % 4).commit()
+            prefs().edit().putInt(PREF_MINI_POS, (miniPos() + 1) % 4)
+                .remove(PREF_MINI_X).remove(PREF_MINI_Y).remove(PREF_MINI_FW).commit()
             restartGame()
+        }.takeIf { isDualScreen() && dsOne() == 3 },
+        GameMenu.Item({ "Editar mini pantalla (mover y tamano)" }) {
+            menu.close()
+            openMiniEditor()
         }.takeIf { isDualScreen() && dsOne() == 3 },
         GameMenu.Item({ "Resolucion de pantalla: " + resScalePct() + "%" }) {
             prefs().edit().putInt(PREF_RES_SCALE, (resScale() + 1) % 4).commit()
@@ -958,6 +969,125 @@ class GameActivity : ComponentActivity() {
 
     private var miniTouch = false
 
+    private fun miniWidthFrac(): Float = prefs().getFloat(PREF_MINI_FW, -1f).takeIf { it > 0f } ?: miniSizes[miniSize()]
+
+    /** Esquina izquierda, arriba y ancho (en pixeles) de la mini dentro de una vista w x h. */
+    private fun miniRect(w: Float, h: Float): FloatArray {
+        val mw = w * miniWidthFrac()
+        val mh = mw * 0.75f
+        val fx = prefs().getFloat(PREF_MINI_X, -1f)
+        val fy = prefs().getFloat(PREF_MINI_Y, -1f)
+        if (fx >= 0f && fy >= 0f) {
+            return floatArrayOf((fx * w).coerceIn(0f, w - mw), (fy * h).coerceIn(0f, h - mh), mw)
+        }
+        val left = if (miniPos() == 0 || miniPos() == 2) w - mw else 0f
+        val top = if (miniPos() == 0 || miniPos() == 1) 0f else h - mh
+        return floatArrayOf(left, top, mw)
+    }
+
+    private var miniEditor: FrameLayout? = null
+
+    /** Editor: arrastra el recuadro para mover la mini, - / + para el tamano; "Listo" guarda y reinicia el juego. */
+    private fun openMiniEditor() {
+        val view = retroView ?: return
+        val w = view.width.toFloat()
+        val h = view.height.toFloat()
+        if (w < 1f || h < 1f) return
+        val rect = miniRect(w, h)
+        var left = rect[0]
+        var top = rect[1]
+        var mw = rect[2]
+        val density = resources.displayMetrics.density
+        val host = FrameLayout(this)
+        host.setBackgroundColor(0x33000000)
+        val box = TextView(this).apply {
+            text = "MINI (arrastra)"
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            textSize = 12f
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0x5500AAFF)
+                setStroke((3 * density).toInt(), 0xFFFFDD00.toInt())
+            }
+        }
+        fun place() {
+            val lp = FrameLayout.LayoutParams(mw.toInt().coerceAtLeast(1), (mw * 0.75f).toInt().coerceAtLeast(1))
+            lp.leftMargin = left.toInt()
+            lp.topMargin = top.toInt()
+            box.layoutParams = lp
+        }
+        host.addView(box)
+        place()
+        var dx = 0f
+        var dy = 0f
+        var dragging = false
+        host.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragging = true
+                    dx = ev.x - left
+                    dy = ev.y - top
+                }
+                MotionEvent.ACTION_MOVE -> if (dragging) {
+                    left = (ev.x - dx).coerceIn(0f, w - mw)
+                    top = (ev.y - dy).coerceIn(0f, h - mw * 0.75f)
+                    place()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
+            }
+            true
+        }
+        fun btn(label: String, onClick: () -> Unit) = TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            textSize = 16f
+            setPadding((18 * density).toInt(), (10 * density).toInt(), (18 * density).toInt(), (10 * density).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * density
+                setColor(0xCC222222.toInt())
+                setStroke(2, 0xAAFFFFFF.toInt())
+            }
+            setOnClickListener { onClick() }
+        }
+        fun resize(f: Float) {
+            mw = (mw * f).coerceIn(w * 0.08f, w * 0.60f)
+            left = left.coerceIn(0f, w - mw)
+            top = top.coerceIn(0f, h - mw * 0.75f)
+            place()
+        }
+        val row = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            val m = (6 * density).toInt()
+            fun add(b: View) = addView(b, android.widget.LinearLayout.LayoutParams(-2, -2).apply { setMargins(m, m, m, m) })
+            add(btn("\u2212") { resize(0.88f) })
+            add(btn("+") { resize(1.14f) })
+            add(btn("Esquina") {
+                prefs().edit().remove(PREF_MINI_X).remove(PREF_MINI_Y).remove(PREF_MINI_FW).commit()
+                restartGame()
+            })
+            add(btn("Cancelar") {
+                miniEditor?.let { container.removeView(it) }
+                miniEditor = null
+                resumeEmulation()
+            })
+            add(btn("Listo") {
+                prefs().edit()
+                    .putFloat(PREF_MINI_X, left / w)
+                    .putFloat(PREF_MINI_Y, top / h)
+                    .putFloat(PREF_MINI_FW, mw / w)
+                    .commit()
+                restartGame()
+            })
+        }
+        host.addView(row, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = (12 * density).toInt()
+        })
+        miniEditor = host
+        container.addView(host, FrameLayout.LayoutParams(-1, -1))
+    }
+
     /**
      * Con "arriba + mini abajo" solo los toques sobre la miniatura llegan al juego, convertidos a la
      * posicion que el codigo nativo espera (relativa a la imagen de arriba) para caer sobre la pantalla de abajo.
@@ -970,10 +1100,11 @@ class GameActivity : ComponentActivity() {
         val w = view.width.toFloat()
         val h = view.height.toFloat()
         if (w < 1f || h < 1f) return false
-        val mw = w * miniSizes[miniSize()]
+        val rect = miniRect(w, h)
+        val left = rect[0]
+        val top = rect[1]
+        val mw = rect[2]
         val mh = mw * 0.75f
-        val left = if (miniPos() == 0 || miniPos() == 2) w - mw else 0f
-        val top = if (miniPos() == 0 || miniPos() == 1) 0f else h - mh
         if (act == MotionEvent.ACTION_DOWN) miniTouch = ev.x >= left && ev.x <= left + mw && ev.y >= top && ev.y <= top + mh
         if (!miniTouch) return false
         val u = ((ev.x - left) / mw).coerceIn(0f, 1f)
