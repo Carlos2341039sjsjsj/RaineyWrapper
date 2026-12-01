@@ -84,6 +84,8 @@ class GameActivity : ComponentActivity() {
         private const val PREF_LITE_ASKED = "lite_asked"
         private const val PREF_GPU_TIER = "gpu_tier"
         private const val PREF_LITE_PLUS = "lite_plus"
+        private const val PREF_LAUNCHER = "launcher_on"
+        private const val PREF_SKIP_LAUNCHER = "skip_launcher_once"
         private const val PREF_DS_LAND = "ds_landscape"
         private const val PREF_DS_PERF = "ds_perf_high"
         private const val PREF_DS_SOUND = "ds_sound_level"
@@ -215,7 +217,200 @@ class GameActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!redirected && retroView == null && !starting) prepareAndStart()
+        if (redirected || retroView != null || starting) return
+        if (launcherState == 0) {
+            if (prefs().getBoolean(PREF_SKIP_LAUNCHER, false)) {
+                prefs().edit().putBoolean(PREF_SKIP_LAUNCHER, false).commit()
+                launcherState = 2
+            } else if (!launcherEnabled()) {
+                launcherState = 2
+            } else {
+                launcherState = 1
+            }
+        }
+        if (launcherState == 1) {
+            showLauncher()
+            return
+        }
+        prepareAndStart()
+    }
+
+    private var launcherState = 0   // 0 sin decidir, 1 mostrando, 2 ya se pulso Jugar (o desactivada)
+    private var launcherView: View? = null
+
+    private fun launcherEnabled() = prefs().getBoolean(PREF_LAUNCHER, true)
+
+    private fun systemLabel(): String = when (config.system) {
+        "nds" -> "Nintendo DS"
+        "3ds" -> "Nintendo 3DS"
+        "psp" -> "PSP"
+        "gamecube", "gc" -> "GameCube"
+        "wii" -> "Wii"
+        "n64" -> "Nintendo 64"
+        else -> config.system.uppercase()
+    }
+
+    /** Pantalla de inicio (estilo launcher): titulo y Jugar a la izquierda; estado del juego y opciones a la derecha. */
+    private fun showLauncher() {
+        launcherView?.let { container.removeView(it) }
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        val root = FrameLayout(this)
+        root.setBackgroundColor(0xFF0B0C12.toInt())
+        runCatching {
+            val icon = packageManager.getApplicationIcon(packageName)
+            val big = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+            icon.setBounds(0, 0, 64, 64)
+            icon.draw(android.graphics.Canvas(big))
+            val tiny = android.graphics.Bitmap.createScaledBitmap(big, 12, 12, true)
+            root.addView(android.widget.ImageView(this).apply {
+                setImageBitmap(tiny)
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            }, FrameLayout.LayoutParams(-1, -1))
+        }
+        root.addView(View(this).apply {
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0xCC000000.toInt(), 0x66000000, 0x99000000.toInt()),
+            )
+        }, FrameLayout.LayoutParams(-1, -1))
+
+        fun glass() = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = px(18).toFloat()
+            setColor(0x17FFFFFF)
+            setStroke(px(1), 0x29FFFFFF)
+        }
+        fun tv(text: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
+            this.text = text
+            setTextColor(color)
+            textSize = size
+        }
+        fun section(text: String) = tv(text, 11f, 0x99FFFFFF.toInt()).apply { setPadding(px(4), px(10), 0, px(6)) }
+        fun row(title: String, sub: String, action: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(18), px(12), px(18), px(12))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+            val col = LinearLayout(this@GameActivity).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(tv(title, 15f))
+            col.addView(tv(sub, 11.5f, 0x99FFFFFF.toInt()))
+            addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(tv("\u203A", 20f, 0x88FFFFFF.toInt()))
+        }
+
+        // izquierda
+        val left = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        left.addView(tv(config.title, 30f).apply { setTypeface(typeface, android.graphics.Typeface.BOLD) })
+        left.addView(tv("Juego convertido con RaineyWrapper \u00B7 " + systemLabel(), 14f, 0xA6FFFFFF.toInt()).apply {
+            setPadding(0, px(6), 0, px(22))
+        })
+        val play = TextView(this).apply {
+            text = "Jugar"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            isFocusable = true
+            isClickable = true
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(
+                    intArrayOf(android.R.attr.state_focused),
+                    android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = px(40).toFloat(); setColor(0xFF4A9BFF.toInt()); setStroke(px(3), Color.WHITE)
+                    },
+                )
+                addState(
+                    intArrayOf(),
+                    android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(40).toFloat(); setColor(0xFF1A82FF.toInt()) },
+                )
+            }
+            setOnClickListener {
+                launcherView?.let { container.removeView(it) }
+                launcherView = null
+                launcherState = 2
+                prepareAndStart()
+            }
+        }
+        left.addView(play, LinearLayout.LayoutParams(px(200), px(48)))
+        left.addView(tv(
+            "Proyecto no oficial, sin vinculo con Nintendo ni con ninguna otra empresa. " +
+                "Ningun archivo del juego acompana esta aplicacion; usa tu propia copia.",
+            10.5f, 0x80FFFFFF.toInt(),
+        ).apply { setPadding(0, px(22), 0, 0) }, LinearLayout.LayoutParams(px(300), -2))
+
+        // derecha
+        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        right.addView(section("DATOS DEL JUEGO"))
+        val data = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(18), px(14), px(18), px(14))
+            background = glass()
+        }
+        val needsPermission = config.linked && !Environment.isExternalStorageManager()
+        val romFile = File(config.rom)
+        when {
+            config.external.isNotEmpty() -> data.addView(tv("Se abre en el emulador que tengas instalado.", 14f))
+            needsPermission -> {
+                data.addView(tv("Falta el permiso de archivos.", 14.5f))
+                data.addView(tv("Este juego se lee desde su carpeta y hace falta dar acceso a los archivos.", 11.5f, 0x99FFFFFF.toInt()).apply { setPadding(0, px(4), 0, px(8)) })
+                data.addView(tv("Dar permiso", 13f, 0xFF7EA0FF.toInt()).apply {
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+                    }
+                })
+            }
+            config.linked -> {
+                val found = romFile.exists()
+                data.addView(tv(if (found) "Juego encontrado." else "No se encontro el archivo del juego.", 14.5f))
+                data.addView(tv(config.rom, 10.5f, 0x99FFFFFF.toInt()).apply {
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setPadding(0, px(4), 0, px(8))
+                })
+                data.addView(tv("Copiar ruta", 13f, 0xFF7EA0FF.toInt()).apply {
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("ruta", config.rom))
+                        toast("Ruta copiada")
+                    }
+                })
+            }
+            else -> data.addView(tv("Juego incluido en la app.", 14.5f))
+        }
+        right.addView(data, LinearLayout.LayoutParams(-1, -2))
+        right.addView(section("APLICACION"))
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = glass() }
+        list.addView(row("Partidas guardadas", "Exportar e importar tus partidas.") { showSlots(false) })
+        list.addView(row("Rendimiento", "RAM, temperatura y nivel de tu equipo.") { showDeviceInfo() })
+        list.addView(row("Ajustes del juego", "Dentro del juego, toca el boton del menu.") {
+            toast("Pulsa Jugar y abre el menu del juego para cambiar controles, video y mas")
+        })
+        right.addView(list, LinearLayout.LayoutParams(-1, -2))
+
+        val landscape = resources.displayMetrics.widthPixels >= resources.displayMetrics.heightPixels
+        val content = LinearLayout(this).apply {
+            orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            setPadding(px(34), px(18), px(26), px(18))
+        }
+        if (landscape) {
+            content.addView(left, LinearLayout.LayoutParams(0, -1, 0.9f))
+            content.addView(ScrollView(this).apply { addView(right) }, LinearLayout.LayoutParams(0, -1, 1.1f))
+        } else {
+            content.addView(left, LinearLayout.LayoutParams(-1, -2))
+            content.addView(ScrollView(this).apply { addView(right) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        root.addView(content, FrameLayout.LayoutParams(-1, -1))
+        launcherView = root
+        container.addView(root, FrameLayout.LayoutParams(-1, -1))
+        play.requestFocus()
     }
 
     private fun prepareAndStart() {
@@ -572,6 +767,10 @@ class GameActivity : ComponentActivity() {
         GameMenu.Item({ "Save state" }, { gameRunning }) { saveState() },
         GameMenu.Item({ "Load state" }, { gameRunning && saves.hasState() }) { loadState() },
         GameMenu.Item({ "Partidas guardadas (ranuras y copia)" }, { gameRunning }) { showSlots() },
+        GameMenu.Item({ "Pantalla de inicio: " + (if (launcherEnabled()) "si" else "no") }) {
+            prefs().edit().putBoolean(PREF_LAUNCHER, !launcherEnabled()).commit()
+            menu.refresh()
+        },
         GameMenu.Item({ "Reset game" }, { gameRunning }) {
             retroView?.reset(false)
             closeMenu()
@@ -887,6 +1086,25 @@ class GameActivity : ComponentActivity() {
         listOfNotNull(listOf(null, "80%", "70%", "60%")[dolphinClock()]?.let { Variable("dolphin_cpu_clock_rate", it) })
 
     /** Muestra la GPU y su nivel (0 a 4) para ver que perfil le toca; se puede copiar y mandar. */
+    /** Temperaturas que el equipo deja leer (bateria y zonas termicas de CPU/GPU/SoC); "--" si no hay ninguna. */
+    private fun tempText(): String {
+        val parts = mutableListOf<String>()
+        runCatching {
+            val b = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val t = b?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
+            if (t > 0) parts += "bateria %.1f C".format(t / 10.0)
+        }
+        for (i in 0 until 40) {
+            val dir = File("/sys/class/thermal/thermal_zone$i")
+            val type = runCatching { File(dir, "type").readText().trim() }.getOrNull() ?: continue
+            if (!(type.contains("cpu", true) || type.contains("gpu", true) || type.contains("soc", true))) continue
+            val raw = runCatching { File(dir, "temp").readText().trim().toLong() }.getOrNull() ?: continue
+            val c = if (raw > 1000) raw / 1000.0 else raw.toDouble()
+            if (c in 1.0..130.0) parts += "%s %.1f C".format(type, c)
+        }
+        return if (parts.isEmpty()) "--" else parts.take(4).joinToString(", ")
+    }
+
     private fun showDeviceInfo() {
         lifecycleScope.launch {
             val gpu = withContext(Dispatchers.Default) { DeviceProfile.gpuName() }
@@ -903,7 +1121,8 @@ class GameActivity : ComponentActivity() {
                 "Equipo: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + "\n" +
                 "Chip: " + soc + "\n" +
                 "Android: " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")\n" +
-                "RAM: " + ram + " GB\n" +
+                "RAM: " + ram + " GB (libre " + "%.1f".format(mi.availMem / 1073741824.0) + " GB)\n" +
+                "Temperatura: " + tempText() + "\n" +
                 "Nucleos CPU: " + Runtime.getRuntime().availableProcessors() + "\n" +
                 "Juego: " + config.system
             if (isFinishing || isDestroyed) return@launch
@@ -1847,6 +2066,7 @@ class GameActivity : ComponentActivity() {
      */
     private fun restartGame() {
         if (gameRunning) retroView?.let { saves.writeSram(it.serializeSRAM(false)) }
+        prefs().edit().putBoolean(PREF_SKIP_LAUNCHER, true).commit()
         startActivity(
             Intent(this, GameActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
@@ -1882,15 +2102,18 @@ class GameActivity : ComponentActivity() {
         }
     }
 
-    /** Dialogo de partidas: 3 ranuras (guardar, cargar, borrar) y copia de seguridad (exportar, importar). */
-    private fun showSlots() {
+    /** Dialogo de partidas: ranuras (guardar, cargar, borrar) y copia de seguridad (exportar, importar). Con full=false solo la copia. */
+    private fun showSlots(full: Boolean = true) {
         val d = resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
+        val landscape = resources.displayMetrics.widthPixels >= resources.displayMetrics.heightPixels
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = if (landscape && full) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             setPadding(px(14), px(12), px(14), px(8))
             setBackgroundColor(0xFF1E1F2B.toInt())
         }
+        val slotsCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val backupCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var dialog: android.app.AlertDialog? = null
         val fmt = java.text.SimpleDateFormat("d MMM · HH:mm", java.util.Locale.getDefault())
         fun chip(text: String, on: Boolean, action: () -> Unit) = TextView(this).apply {
@@ -1908,33 +2131,28 @@ class GameActivity : ComponentActivity() {
         }
         fun box(): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(12), px(10), px(12), px(10))
+            setPadding(px(12), px(8), px(12), px(8))
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = px(14).toFloat()
                 setColor(0x22FFFFFF)
                 setStroke(px(1), 0x33FFFFFF)
             }
         }
-        fun add(parent: LinearLayout, v: View) = parent.addView(v, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8) })
-        root.addView(TextView(this).apply {
+        slotsCol.addView(TextView(this).apply {
             text = "Partidas guardadas"
             setTextColor(Color.WHITE)
             textSize = 19f
-            setPadding(0, 0, 0, px(10))
+            setPadding(0, 0, 0, px(8))
         })
-        for (slot in 1..3) {
+        if (full) for (slot in 1..3) {
             val has = saves.hasState(slot)
             val card = box()
             card.addView(TextView(this).apply {
-                text = "Ranura $slot"
+                text = "Ranura $slot  ·  " +
+                    (if (has) fmt.format(java.util.Date(saves.stateTime(slot))) + " · " + (saves.stateSize(slot) / 1024) + " KB" else "vacia")
                 setTextColor(Color.WHITE)
-                textSize = 15f
-            })
-            card.addView(TextView(this).apply {
-                text = if (has) fmt.format(java.util.Date(saves.stateTime(slot))) + " · " + (saves.stateSize(slot) / 1024) + " KB" else "Vacia"
-                setTextColor(0x99FFFFFF.toInt())
-                textSize = 12f
-                setPadding(0, px(2), 0, px(8))
+                textSize = 13f
+                setPadding(0, 0, 0, px(6))
             })
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(chip(if (has) "Guardar (reemplaza)" else "Guardar aqui", true) { dialog?.dismiss(); saveState(slot) })
@@ -1946,18 +2164,18 @@ class GameActivity : ComponentActivity() {
                 showSlots()
             }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
             card.addView(row)
-            add(root, card)
+            slotsCol.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6) })
         }
-        root.addView(TextView(this).apply {
+        backupCol.addView(TextView(this).apply {
             text = "COPIA DE SEGURIDAD"
             setTextColor(0x99FFFFFF.toInt())
             textSize = 11f
-            setPadding(0, px(6), 0, px(6))
+            setPadding(0, if (full && landscape) px(34) else px(6), 0, px(6))
         })
         val backup = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         backup.addView(chip("Exportar a Descargas", true) {
             dialog?.dismiss()
-            retroView?.let { v -> runCatching { saves.writeSram(v.serializeSRAM(false)) } }
+            if (gameRunning) retroView?.let { v -> runCatching { saves.writeSram(v.serializeSRAM(false)) } }
             lifecycleScope.launch {
                 val msg = withContext(Dispatchers.IO) { saves.exportAll(this@GameActivity, packageName.removePrefix("com.raineywrapper.")) }
                 Toast.makeText(this@GameActivity, msg, Toast.LENGTH_LONG).show()
@@ -1965,21 +2183,29 @@ class GameActivity : ComponentActivity() {
         })
         backup.addView(chip("Importar archivo", true) {
             dialog?.dismiss()
-            closeMenu()
+            if (gameRunning) closeMenu()
             pickSave.launch(arrayOf("*/*"))
         }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
-        root.addView(backup)
-        root.addView(TextView(this).apply {
+        backupCol.addView(backup)
+        backupCol.addView(TextView(this).apply {
             text = "Los archivos son game.srm (partida del juego) y game.state, game.state2, game.state3. " +
                 "Importa uno con el mismo nombre para cargarlo."
             setTextColor(0x88FFFFFF.toInt())
             textSize = 11f
             setPadding(0, px(8), 0, 0)
         })
+        if (landscape && full) {
+            root.addView(slotsCol, LinearLayout.LayoutParams(0, -2, 1f))
+            root.addView(backupCol, LinearLayout.LayoutParams(0, -2, 0.8f).apply { leftMargin = px(14) })
+        } else {
+            root.addView(slotsCol, LinearLayout.LayoutParams(-1, -2))
+            root.addView(backupCol, LinearLayout.LayoutParams(-1, -2))
+        }
         dialog = android.app.AlertDialog.Builder(this)
             .setView(ScrollView(this).apply { addView(root) })
             .setNegativeButton("Cerrar", null)
             .show()
+        if (landscape) dialog?.window?.setLayout((resources.displayMetrics.widthPixels * 0.94f).toInt(), -2)
     }
 
     // While the menu is open the GL thread is paused, so states are read and

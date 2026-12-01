@@ -442,7 +442,7 @@ class ConvertActivity : GamepadActivity() {
             val img = image
             val bitmap = withContext(Dispatchers.Default) { runCatching { IconMaker.preview(title, img, dp(112)) }.getOrNull() }
             iconView.setImageBitmap(bitmap)
-            iconNote.text = img?.name ?: "Title icon (no image)"
+            iconNote.text = img?.name ?: "Icono con el titulo (sin imagen)"
         }
     }
 
