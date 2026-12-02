@@ -148,6 +148,12 @@ class GameActivity : ComponentActivity() {
             menu.refresh()
         }
     }
+    private var pendingImage: ((Uri) -> Unit)? = null
+    private val pickModImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val cb = pendingImage
+        pendingImage = null
+        if (uri != null && cb != null) cb(uri)
+    }
     private val pickSave = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importSave(uri)
     }
@@ -432,7 +438,8 @@ class GameActivity : ComponentActivity() {
         settingsView?.let { container.removeView(it) }
         val d = resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
-        val base = listOf("Pantalla", "Rendimiento", "Controles", "Juego", "Acerca de")
+        val base = if (config.system == "psp") listOf("Pantalla", "Rendimiento", "Controles", "Juego", "Mods", "Acerca de")
+            else listOf("Pantalla", "Rendimiento", "Controles", "Juego", "Acerca de")
         val tabs = if (paused) listOf("Pausa") + base else base
         val pauseKeys = listOf("resume", "edit controls", "save state", "load state", "partidas guardadas", "reset game",
             "editar mini", "mi dispositivo", "patch game", "import mod", "import save", "back to original", "game is stored",
@@ -537,7 +544,24 @@ class GameActivity : ComponentActivity() {
 
             pane.removeAllViews()
             val cat = if (paused) tab - 1 else tab
-            if (cat == 4) {
+            if (tabs[tab] == "Mods") {
+                val modKey = (modFile() ?: currentRom)?.let { GameId.detect(it, config.system) }
+                if (modKey == null) {
+                    pane.addView(tv("No pude leer el ID de este juego, asi que no puedo preparar los mods.", 13f, 0x99FFFFFF.toInt()))
+                } else {
+                    val mods = PspMods(
+                        this, saves.savesDir, modKey,
+                        { cb -> pendingImage = cb; pickModImage.launch(arrayOf("image/*")) },
+                        {
+                            prefs().edit().putBoolean(PREF_MOD_TEX, true).commit()
+                            if (gameRunning) restartGame()
+                        },
+                    )
+                    pane.addView(mods.view(), LinearLayout.LayoutParams(-1, -2))
+                }
+                return
+            }
+            if (tabs[tab] == "Acerca de") {
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(px(18), px(14), px(18), px(14))
