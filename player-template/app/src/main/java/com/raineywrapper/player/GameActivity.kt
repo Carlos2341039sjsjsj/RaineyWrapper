@@ -724,7 +724,15 @@ class GameActivity : ComponentActivity() {
             android.system.Os.setenv("RAINEY_MINI_Y", prefs().getFloat(PREF_MINI_Y, -1f).toString(), true)
         } catch (e: Exception) { }
         try {
-            android.system.Os.setenv("RAINEY_MINI_FILL", if (dsOne() == 3 && screenSize() != 0 && !litePlusWeak()) "1" else "0", true)
+            android.system.Os.setenv(
+                "RAINEY_MINI_FILL",
+                when {
+                    dsOne() == 3 && screenSize() == 4 -> "2"
+                    dsOne() == 3 && screenSize() != 0 && !litePlusWeak() -> "1"
+                    else -> "0"
+                },
+                true,
+            )
         } catch (e: Exception) { }
         try {
             android.system.Os.setenv(
