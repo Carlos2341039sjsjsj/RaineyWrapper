@@ -576,7 +576,15 @@ class TouchOverlay(
     private var moved = false
     private var downX = 0f
     private var downY = 0f
-    private val edits: MutableMap<String, FloatArray> by lazy { loadEdits() }
+    private var edits: MutableMap<String, FloatArray> = mutableMapOf()
+    private var editsStyle = -1
+    private fun editPrefix() = if (controlStyle == 0) "k:" else "k" + controlStyle + ":"
+    private fun syncEdits() {
+        if (editsStyle != controlStyle) {
+            editsStyle = controlStyle
+            edits = loadEdits()
+        }
+    }
     private val layoutPrefs: android.content.SharedPreferences
         get() = context.getSharedPreferences("touch_layout", 0)
     private val panelLabels = listOf("-", "+", "Reset", "OK")
@@ -591,17 +599,17 @@ class TouchOverlay(
     private fun loadEdits(): MutableMap<String, FloatArray> {
         val m = mutableMapOf<String, FloatArray>()
         for ((k, v) in layoutPrefs.all) {
-            if (!k.startsWith("k:") || v !is String) continue
+            if (!k.startsWith(editPrefix()) || v !is String) continue
             val p = v.split(",").mapNotNull { it.toFloatOrNull() }
-            if (p.size == 3) m[k.substring(2)] = floatArrayOf(p[0], p[1], p[2])
+            if (p.size == 3) m[k.substring(editPrefix().length)] = floatArrayOf(p[0], p[1], p[2])
         }
         return m
     }
 
     private fun saveEdits() {
         val e = layoutPrefs.edit()
-        for (k in layoutPrefs.all.keys) if (k.startsWith("k:")) e.remove(k)
-        for ((k, v) in edits) e.putString("k:" + k, v[0].toString() + "," + v[1].toString() + "," + v[2].toString())
+        for (k in layoutPrefs.all.keys) if (k.startsWith(editPrefix())) e.remove(k)
+        for ((k, v) in edits) e.putString(editPrefix() + k, v[0].toString() + "," + v[1].toString() + "," + v[2].toString())
         e.apply()
     }
 
@@ -613,6 +621,7 @@ class TouchOverlay(
     }
 
     private fun applyUserLayout(w: Float, h: Float) {
+        syncEdits()
         if (webLayout) controls.forEachIndexed { i, c ->
             if (c.keyCode == MENU) return@forEachIndexed
             val k = layoutPrefs.getInt("m:" + i + ":" + c.id, Int.MIN_VALUE)
@@ -639,6 +648,12 @@ class TouchOverlay(
             val hw = c.rect.width() / 2f * e[2]
             val hh = c.rect.height() / 2f * e[2]
             c.rect.set(cx - hw, cy - hh, cx + hw, cy + hh)
+        }
+        // Nada se queda fuera de la pantalla (antes un ajuste viejo podia esconder la L).
+        for (c in controls) {
+            val dx = if (c.rect.left < 0f) -c.rect.left else if (c.rect.right > w) w - c.rect.right else 0f
+            val dy = if (c.rect.top < 0f) -c.rect.top else if (c.rect.bottom > h) h - c.rect.bottom else 0f
+            if (dx != 0f || dy != 0f) c.rect.offset(dx, dy)
         }
     }
 
