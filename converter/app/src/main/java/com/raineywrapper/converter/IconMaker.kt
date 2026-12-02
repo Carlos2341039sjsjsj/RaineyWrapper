@@ -61,17 +61,44 @@ object IconMaker {
         return Bitmap.createScaledBitmap(cropped, size, size, true)
     }
 
+    /** Fondo 16:9 para la pantalla de inicio del juego (JPEG). Null si no hay imagen. */
+    fun cover(image: File?): ByteArray? {
+        val art = image?.let { decode(it, 720) } ?: return null
+        val w = 1280
+        val h = 720
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val aspect = art.width.toFloat() / art.height
+        if (aspect >= 1.45f) {
+            val s = max(w / art.width.toFloat(), h / art.height.toFloat())
+            val dw = art.width * s
+            val dh = art.height * s
+            c.drawBitmap(art, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), paint)
+        } else {
+            // Arte vertical: fondo difuminado y la imagen entera hacia la derecha.
+            val tiny = Bitmap.createScaledBitmap(art, 32, 18, true)
+            c.drawBitmap(tiny, null, RectF(0f, 0f, w.toFloat(), h.toFloat()), paint)
+            val s = min(h * 0.92f / art.height, w * 0.5f / art.width)
+            val dw = art.width * s
+            val dh = art.height * s
+            val cx = w * 0.72f
+            c.drawBitmap(art, null, RectF(cx - dw / 2, (h - dh) / 2, cx + dw / 2, (h + dh) / 2), paint)
+        }
+        return ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, 86, it) }.toByteArray()
+    }
+
     private fun layers(title: String, image: File?): Pair<Bitmap, Bitmap> {
         val art = image?.let { decode(it) }
         return if (art != null) artLayers(art) else titleLayers(title)
     }
 
-    private fun decode(file: File): Bitmap? {
+    private fun decode(file: File, target: Int = MASTER): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         if (bounds.outWidth <= 0) return null
         var sample = 1
-        while (min(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MASTER) sample *= 2
+        while (min(bounds.outWidth, bounds.outHeight) / (sample * 2) >= target) sample *= 2
         return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
     }
 

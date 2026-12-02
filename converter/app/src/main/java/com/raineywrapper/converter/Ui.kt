@@ -59,6 +59,7 @@ object Palette {
     val ACCENT = Color.rgb(78, 123, 234)
     val SURFACE = Color.rgb(44, 44, 52)
     val ERROR = Color.rgb(255, 120, 110)
+    val RED = Color.rgb(139, 21, 36)
 }
 
 fun Context.dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
@@ -70,7 +71,7 @@ fun Context.label(text: String, sizeSp: Float = 16f, color: Int = Palette.TEXT) 
 }
 
 /** Button with an obvious focused state, since handheld users navigate by d-pad. */
-fun Context.button(text: String, primary: Boolean = false, onClick: () -> Unit) = Button(this).apply {
+fun Context.button(text: String, primary: Boolean = false, red: Boolean = false, onClick: () -> Unit) = Button(this).apply {
     this.text = text
     isAllCaps = false
     setTextColor(Color.WHITE)
@@ -79,10 +80,13 @@ fun Context.button(text: String, primary: Boolean = false, onClick: () -> Unit) 
     val radius = dp(10).toFloat()
     background = StateListDrawable().apply {
         val focused = GradientDrawable().apply {
-            setColor(if (primary) Color.rgb(110, 150, 255) else Color.rgb(80, 80, 96))
+            setColor(if (red) (if (primary) Color.rgb(190, 45, 60) else Color.rgb(110, 44, 52)) else if (primary) Color.rgb(110, 150, 255) else Color.rgb(80, 80, 96))
             setStroke(dp(3), Color.WHITE); cornerRadius = radius
         }
-        val normal = GradientDrawable().apply { setColor(if (primary) Palette.ACCENT else Palette.SURFACE); cornerRadius = radius }
+        val normal = GradientDrawable().apply {
+            setColor(if (red) (if (primary) Palette.RED else Color.rgb(62, 28, 34)) else if (primary) Palette.ACCENT else Palette.SURFACE)
+            cornerRadius = radius
+        }
         val disabled = GradientDrawable().apply { setColor(Color.rgb(36, 36, 40)); cornerRadius = radius }
         addState(intArrayOf(-android.R.attr.state_enabled), disabled)
         addState(intArrayOf(android.R.attr.state_focused), focused)

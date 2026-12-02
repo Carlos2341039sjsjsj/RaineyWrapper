@@ -451,7 +451,7 @@ class ConvertActivity : GamepadActivity() {
         if (!packageManager.canRequestPackageInstalls()) {
             statusText.visibility = View.VISIBLE
             statusText.setTextColor(Palette.TEXT)
-            statusText.text = "Allow RaineyWrapper to install apps (one-time), then press Convert again."
+            statusText.text = "Permite que RaineyWrapper instale apps (una sola vez) y vuelve a tocar Convertir e instalar."
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
@@ -560,10 +560,10 @@ class ConvertActivity : GamepadActivity() {
     private fun showDone(request: Converter.Request) {
         progress.visibility = View.GONE
         statusText.setTextColor(Palette.TEXT)
-        statusText.text = "✓ ${request.title} is installed. Find it on your home screen or app drawer." +
+        statusText.text = "✓ ${request.title} esta instalado. Buscalo en tu pantalla de inicio o en tus apps." +
             (savedCopyName?.let { "\nCopia del APK guardada en Descargas: $it" } ?: "")
         doneRow.removeAllViews()
-        val play = button("Play now", primary = true) {
+        val play = button("Jugar ahora", primary = true) {
             packageManager.getLaunchIntentForPackage(request.appId)?.let { startActivity(it) }
         }
         doneRow.addView(play, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(10) })

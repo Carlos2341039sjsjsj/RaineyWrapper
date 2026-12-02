@@ -195,7 +195,13 @@ class WebGameActivity : ComponentActivity() {
                 ?: (if (prefs.contains(fitKey()) && prefs.getBoolean(fitKey(), false)) "normal" else "big")
             )
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = showMenu()
+            override fun handleOnBackPressed() {
+                when {
+                    settingsView != null -> closeSettings()
+                    launcherView != null -> finishAffinity()
+                    else -> showMenu()
+                }
+            }
         })
         if (savedInstanceState == null) AudioPack.playStart(this)
     }
@@ -204,6 +210,56 @@ class WebGameActivity : ComponentActivity() {
         super.onResume()
         web?.let { it.onResume(); focusGame(); return }
         if (dialog?.isShowing == true) return
+        if (launcherView != null) return
+        if (!launcherShown && prefs.getBoolean(KEY_LAUNCHER, true)) {
+            launcherShown = true
+            showLauncher()
+            return
+        }
+        checkAndStart()
+    }
+
+    private var launcherView: View? = null
+    private var settingsView: View? = null
+    private var launcherShown = false
+
+    private fun showLauncher() {
+        val cover = runCatching { assets.open("game/cover.jpg").use { android.graphics.BitmapFactory.decodeStream(it) } }.getOrNull()
+        val found = root?.let { File(it, indexName).isFile } == true
+        val status = when {
+            isMoved() -> "Juego guardado dentro de la app."
+            found -> "Juego encontrado."
+            else -> "No se encontro el archivo del juego."
+        }
+        val kind = if (isSwf()) "Flash" else "RPG Maker / HTML5"
+        val rows = listOf(
+            WebLauncher.Row("Ajustes del juego", "Pantalla, calidad, controles y mas.") { showSettings() },
+        )
+        val v = WebLauncher.launcher(
+            this, config.title, "Juego convertido con RaineyWrapper · " + kind, cover,
+            status, if (isMoved()) null else config.rom, rows,
+        ) {
+            launcherView?.let { container.removeView(it) }
+            launcherView = null
+            checkAndStart()
+        }
+        launcherView = v
+        container.addView(v, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun showSettings() {
+        settingsView?.let { container.removeView(it) }
+        val v = WebLauncher.settings(this, { menuEntries() }) { closeSettings() }
+        settingsView = v
+        container.addView(v, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun closeSettings() {
+        settingsView?.let { container.removeView(it) }
+        settingsView = null
+    }
+
+    private fun checkAndStart() {
         if (!isMoved() && !Environment.isExternalStorageManager()) {
             dialog = AlertDialog.Builder(this)
                 .setTitle(config.title)
@@ -876,10 +932,26 @@ window.addEventListener("DOMContentLoaded", function () {
     private fun showMenu() {
         if (dialog?.isShowing == true) return
         releaseKeys()
+        val items = menuEntries()
+        web?.evaluateJavascript("window.__pp&&window.__pp(1)", null)
+        dialog = AlertDialog.Builder(this)
+            .setTitle(config.title)
+            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
+            .setOnDismissListener {
+                web?.evaluateJavascript("window.__pp&&window.__pp(0)", null)
+                focusGame()
+            }
+            .show()
+    }
+
+    private fun menuEntries(): MutableList<Pair<String, () -> Unit>> {
         val controls = overlay?.visibility == View.VISIBLE
         val canMove = !isMoved()
         val items = mutableListOf<Pair<String, () -> Unit>>()
         items.add("Continuar" to { })
+        items.add("Pantalla de inicio: " + (if (prefs.getBoolean(KEY_LAUNCHER, true)) "si" else "no") to {
+            prefs.edit().putBoolean(KEY_LAUNCHER, !prefs.getBoolean(KEY_LAUNCHER, true)).apply()
+        })
         items.add("Controles en pantalla: " + (if (controls) "si" else "no") to {
             overlay?.visibility = if (controls) View.GONE else View.VISIBLE
         })
@@ -959,15 +1031,7 @@ window.addEventListener("DOMContentLoaded", function () {
         items.add("Recargar el juego" to { web?.reload() })
         if (canMove) items.add("Mover el juego dentro de la app (borrar el original)" to { confirmMove() })
         items.add("Salir" to { finishAffinity() })
-        web?.evaluateJavascript("window.__pp&&window.__pp(1)", null)
-        dialog = AlertDialog.Builder(this)
-            .setTitle(config.title)
-            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
-            .setOnDismissListener {
-                web?.evaluateJavascript("window.__pp&&window.__pp(0)", null)
-                focusGame()
-            }
-            .show()
+        return items
     }
 
     /** Solo se mueve una carpeta que parezca un juego, nunca la memoria entera ni Descargas. */
@@ -1103,6 +1167,7 @@ window.addEventListener("DOMContentLoaded", function () {
     private companion object {
         const val HOST = "rainey.game"
         const val KEY_MOVED = "moved_root"
+        const val KEY_LAUNCHER = "launcher_on"
         val MODES = listOf("rpgmv", "webplat", "webplat2", "webfight", "webflash", "webcar", "webab", "webabd", "webcf", "webvn", "none")
         val MIME = mapOf(
             "js" to "text/javascript", "mjs" to "text/javascript", "json" to "application/json", "wasm" to "application/wasm",

@@ -52,6 +52,7 @@ class BrowserActivity : GamepadActivity() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(16), dp(20), dp(8))
+            setBackgroundColor(Color.rgb(22, 11, 13))
         }
         setContentView(root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -72,11 +73,11 @@ class BrowserActivity : GamepadActivity() {
         root.gravity = Gravity.CENTER
         root.addView(label("RaineyWrapper", 26f))
         root.addView(label(
-            "\nTurn your ROMs into apps that launch straight into the game.\n\n" +
-                "To find ROMs and cover images on this device, RaineyWrapper needs access to your files.",
+            "\nConvierte tus ROMs en apps que abren directo en el juego.\n\n" +
+                "Para encontrar ROMs e imagenes de portada en este dispositivo, RaineyWrapper necesita acceso a tus archivos.",
             16f, Palette.SUBTLE,
         ).apply { gravity = Gravity.CENTER })
-        val allow = button("Allow access to files", primary = true) {
+        val allow = button("Permitir acceso a los archivos", primary = true, red = true) {
             startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
         }
         root.addView(allow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(52)).apply { topMargin = dp(24) })
@@ -93,16 +94,16 @@ class BrowserActivity : GamepadActivity() {
         root.gravity = Gravity.NO_GRAVITY
         defaultAction = null
 
-        root.addView(label(if (pickImage) "Choose a cover image" else "RaineyWrapper  ·  choose a game to convert", 20f))
+        root.addView(label(if (pickImage) "Elige una imagen de portada" else "RaineyWrapper  ·  elige un juego para convertir", 20f))
         pathLabel = label("", 13f, Palette.SUBTLE).apply { setPadding(0, dp(4), 0, dp(8)) }
         root.addView(pathLabel)
 
         val roots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for ((name, dir) in storageRoots()) {
-            roots.addView(button(name) { show(dir) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { marginEnd = dp(8) })
+            roots.addView(button(name, red = true) { show(dir) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { marginEnd = dp(8) })
         }
         if (pickImage) {
-            roots.addView(button("No image (use title)") {
+            roots.addView(button("Sin imagen (usar el titulo)", red = true) {
                 setResult(RESULT_OK, Intent().putExtra(RESULT_PATH, ""))
                 finish()
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)))
@@ -130,9 +131,9 @@ class BrowserActivity : GamepadActivity() {
             lifecycleScope.launch {
                 val origin = withContext(Dispatchers.IO) { runCatching { SigningKey.ensure(this@BrowserActivity) } }
                 origin.onSuccess {
-                    if (it == "imported") toast("Signing key imported from your computer. Games built on either side can update each other.")
-                    if (it == "generated") toast("Created this device's signing key.")
-                }.onFailure { toast("Signing key problem: ${it.message}") }
+                    if (it == "imported") toast("Clave de firma importada de tu computadora. Los juegos hechos en ambos lados se pueden actualizar entre si.")
+                    if (it == "generated") toast("Se creo la clave de firma de este dispositivo.")
+                }.onFailure { toast("Problema con la clave de firma: ${it.message}") }
             }
         }
     }
@@ -142,14 +143,14 @@ class BrowserActivity : GamepadActivity() {
     /** Internal storage plus any SD cards / USB drives. */
     private fun storageRoots(): List<Pair<String, File>> {
         val internal = Environment.getExternalStorageDirectory()
-        val roots = mutableListOf("Internal storage" to internal)
+        val roots = mutableListOf("Almacenamiento interno" to internal)
         // Resolve aliases such as /storage/sdcard0 so each card is listed once, by its real path.
         val seen = mutableSetOf(internal.canonicalPath)
         File("/storage").listFiles()?.filter { it.isDirectory && it.name != "emulated" && it.name != "self" && it.canRead() }
             ?.map { it.canonicalFile }
             ?.filter { seen.add(it.path) }
             ?.sortedBy { it.path }
-            ?.forEach { roots += "SD card (${it.name})" to it }
+            ?.forEach { roots += "Tarjeta SD (${it.name})" to it }
         return roots
     }
 
@@ -176,7 +177,7 @@ class BrowserActivity : GamepadActivity() {
         dirs.forEach { entries += Entry(it, "📁   ${it.name}", true) }
         files.forEach { entries += Entry(it, (if (pickImage) "🖼   " else "🎮   ") + "${it.name}    ·  ${formatSize(it.length())}", false) }
         if (entries.isEmpty() || (entries.size == 1 && parent != null)) {
-            entries += Entry(dir, if (pickImage) "(no images here)" else "(no ROMs here)", true)
+            entries += Entry(dir, if (pickImage) "(no hay imagenes aqui)" else "(no hay ROMs aqui)", true)
         }
 
         list.adapter = EntryAdapter(this, entries)
@@ -204,7 +205,7 @@ class BrowserActivity : GamepadActivity() {
                 isSingleLine = true
                 background = android.graphics.drawable.StateListDrawable().apply {
                     val sel = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(Palette.ACCENT); cornerRadius = context.dp(8).toFloat()
+                        setColor(Color.rgb(120, 24, 34)); cornerRadius = context.dp(8).toFloat()
                     }
                     addState(intArrayOf(android.R.attr.state_selected), sel)
                     addState(intArrayOf(android.R.attr.state_activated), sel)

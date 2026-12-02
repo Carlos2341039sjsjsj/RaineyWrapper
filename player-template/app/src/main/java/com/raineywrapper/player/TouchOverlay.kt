@@ -60,7 +60,7 @@ class TouchOverlay(
         private const val L2 = KeyEvent.KEYCODE_BUTTON_L2
         private const val R2 = KeyEvent.KEYCODE_BUTTON_R2
         private const val MENU = -1
-        const val STYLE_COUNT = 5 // Clasico, PlayStation, Xbox, Wii U / Switch
+        const val STYLE_COUNT = 6 // Clasico, PlayStation, Xbox, Wii U / Switch, PS2, Redondo
 
         fun layoutFor(system: String, wiiController: WiiController = WiiController.NUNCHUK): Layout = when (system) {
             "nes", "lynx", "ngp" -> Layout(listOf(Face("B", B, -0.45f, 0.25f), Face("A", A, 0.45f, -0.25f)), emptyList())
@@ -336,7 +336,7 @@ class TouchOverlay(
     init {
         try {
             controlStyle = context.getSharedPreferences("rainey_controls", android.content.Context.MODE_PRIVATE)
-                .getInt("control_style", 0).coerceIn(0, STYLE_COUNT - 1)
+                .getInt("control_style", 5).coerceIn(0, STYLE_COUNT - 1)
         } catch (e: Exception) { controlStyle = 0 }
     }
 
@@ -345,6 +345,7 @@ class TouchOverlay(
         2 -> "Xbox"
         3 -> "Wii U / Switch"
         4 -> "PS2 (DualShock)"
+        5 -> "Redondo (estilo referencia)"
         else -> "Clásico"
     }
 
@@ -807,7 +808,17 @@ class TouchOverlay(
 
         val sw = unit * 1.9f
         val sh = unit * 0.85f
-        layout.shoulders.forEachIndexed { i, (label, key) ->
+        if (controlStyle == 5 && !webLayout) {
+            // Gatillos redondos junto a los botones de la derecha (izquierdos a la izquierda del grupo, derechos arriba).
+            val d = unit * 1.0f
+            layout.shoulders.forEachIndexed { i, (label, key) ->
+                val left = i % 2 == 0
+                val row = i / 2
+                val cx = if (left) faceCx - faceScale * 1.55f else faceCx + faceScale * 0.8f
+                val cy = (if (left) faceCy - faceScale * 0.55f else faceCy - faceScale * 1.55f) - row * d * 1.15f
+                controls += Control(label, key, RectF(cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2), false)
+            }
+        } else layout.shoulders.forEachIndexed { i, (label, key) ->
             val left = i % 2 == 0
             val row = i / 2
             val x = if (left) margin else w - margin - sw
@@ -818,9 +829,18 @@ class TouchOverlay(
         val pw = unit * (if (controlStyle == 3) 1.0f else 1.5f)
         val ph = unit * 0.6f
         val by = h - margin - ph
-        controls += Control(layout.selectLabel, layout.selectKey, RectF(w / 2f - pw * 1.6f, by, w / 2f - pw * 0.6f, by + ph), false)
-        controls += Control(layout.startLabel, layout.startKey, RectF(w / 2f + pw * 0.6f, by, w / 2f + pw * 1.6f, by + ph), false)
-        controls += Control("☰", MENU, RectF(w / 2f - ph, margin, w / 2f + ph, margin + ph * 1.4f), false)
+        if (controlStyle == 5 && !webLayout) {
+            // SELECT y START redondos arriba al centro; el menu, chico entre los dos.
+            val d = unit * 1.0f
+            val ty = margin + d / 2
+            controls += Control(layout.selectLabel, layout.selectKey, RectF(w / 2f - unit * 1.6f - d / 2, ty - d / 2, w / 2f - unit * 1.6f + d / 2, ty + d / 2), false)
+            controls += Control(layout.startLabel, layout.startKey, RectF(w / 2f + unit * 1.6f - d / 2, ty - d / 2, w / 2f + unit * 1.6f + d / 2, ty + d / 2), false)
+            controls += Control("☰", MENU, RectF(w / 2f - ph * 0.7f, margin, w / 2f + ph * 0.7f, margin + ph), false)
+        } else {
+            controls += Control(layout.selectLabel, layout.selectKey, RectF(w / 2f - pw * 1.6f, by, w / 2f - pw * 0.6f, by + ph), false)
+            controls += Control(layout.startLabel, layout.startKey, RectF(w / 2f + pw * 0.6f, by, w / 2f + pw * 1.6f, by + ph), false)
+            controls += Control("☰", MENU, RectF(w / 2f - ph, margin, w / 2f + ph, margin + ph * 1.4f), false)
+        }
         applyUserLayout(w.toFloat(), h.toFloat())
     }
 
@@ -1046,7 +1066,7 @@ class TouchOverlay(
         val rr = c.rect.height() / 2
         var textCol = Color.WHITE
         fun shape(p: Paint) {
-            if (face) canvas.drawOval(c.rect, p) else canvas.drawRoundRect(c.rect, rr, rr, p)
+            if (face || controlStyle == 5) canvas.drawOval(c.rect, p) else canvas.drawRoundRect(c.rect, rr, rr, p)
         }
         when (controlStyle) {
             1 -> { // anillo hueco de color, letra de color (pildoras blancas)
@@ -1078,6 +1098,10 @@ class TouchOverlay(
                 shape(ringStyle(Color.argb(205, 190, 195, 205), 3f))
                 textCol = accent
             }
+            5 -> { // redondo translucido con aro blanco fino (referencia)
+                shape(if (pressed) fillPressed else fill)
+                shape(ringStyle(Color.argb(200, 255, 255, 255), 3f))
+            }
             3 -> { // oscuro translucido con borde claro
                 tint.color = Color.argb(if (pressed) 200 else 120, 25, 28, 38)
                 shape(tint)
@@ -1090,7 +1114,7 @@ class TouchOverlay(
             }
         }
         text.color = textCol
-        text.textSize = c.rect.height() * if (face) 0.45f else 0.42f
+        text.textSize = c.rect.height() * if (face) 0.45f else if (controlStyle == 5) 0.27f else 0.42f
         canvas.drawText(label, c.rect.centerX(), c.rect.centerY() + text.textSize / 3, text)
     }
 

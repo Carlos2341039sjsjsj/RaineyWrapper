@@ -72,6 +72,7 @@ object Converter {
         spec.replace.putAll(IconMaker.entries(request.title, request.image))
         val (assets, _) = gameAssets(request.source, request.title, request.embed, request.emulators, request.url)
         spec.assets.addAll(assets)
+        IconMaker.cover(request.image)?.let { spec.assets.add(ApkPatcher.Asset.ofBytes("cover.jpg", it)) }
 
         val unsigned = File(dir, "unsigned.apk")
         val signed = File(dir, request.appId + ".apk")

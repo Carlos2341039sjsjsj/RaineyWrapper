@@ -85,6 +85,8 @@ class GameActivity : ComponentActivity() {
         private const val PREF_GPU_TIER = "gpu_tier"
         private const val PREF_LITE_PLUS = "lite_plus"
         private const val PREF_LAUNCHER = "launcher_on"
+        private const val PREF_PERF_PANEL = "perf_panel"
+        private const val PREF_FRAME_LIMIT = "frame_limit_hz"
         private const val PREF_SKIP_LAUNCHER = "skip_launcher_once"
         private const val PREF_DS_LAND = "ds_landscape"
         private const val PREF_DS_PERF = "ds_perf_high"
@@ -257,7 +259,15 @@ class GameActivity : ComponentActivity() {
         fun px(v: Int) = (v * d).toInt()
         val root = FrameLayout(this)
         root.setBackgroundColor(0xFF0B0C12.toInt())
-        runCatching {
+        val cover = runCatching {
+            assets.open("game/cover.jpg").use { android.graphics.BitmapFactory.decodeStream(it) }
+        }.getOrNull()
+        if (cover != null) {
+            root.addView(android.widget.ImageView(this).apply {
+                setImageBitmap(cover)
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            }, FrameLayout.LayoutParams(-1, -1))
+        } else runCatching {
             val icon = packageManager.getApplicationIcon(packageName)
             val big = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
             icon.setBounds(0, 0, 64, 64)
@@ -271,13 +281,14 @@ class GameActivity : ComponentActivity() {
         root.addView(View(this).apply {
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xCC000000.toInt(), 0x66000000, 0x99000000.toInt()),
+                if (cover != null) intArrayOf(0xE8000000.toInt(), 0x8C000000.toInt(), 0x4D000000)
+                else intArrayOf(0xCC000000.toInt(), 0x66000000, 0x99000000.toInt()),
             )
         }, FrameLayout.LayoutParams(-1, -1))
 
         fun glass() = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = px(18).toFloat()
-            setColor(0x17FFFFFF)
+            setColor(if (cover != null) 0x66000000 else 0x17FFFFFF)
             setStroke(px(1), 0x29FFFFFF)
         }
         fun tv(text: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
@@ -390,9 +401,7 @@ class GameActivity : ComponentActivity() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = glass() }
         list.addView(row("Partidas guardadas", "Exportar e importar tus partidas.") { showSlots(false) })
         list.addView(row("Rendimiento", "RAM, temperatura y nivel de tu equipo.") { showDeviceInfo() })
-        list.addView(row("Ajustes del juego", "Dentro del juego, toca el boton del menu.") {
-            toast("Pulsa Jugar y abre el menu del juego para cambiar controles, video y mas")
-        })
+        list.addView(row("Ajustes del juego", "Pantalla, rendimiento, controles y mas.") { showSettings() })
         right.addView(list, LinearLayout.LayoutParams(-1, -2))
 
         val landscape = resources.displayMetrics.widthPixels >= resources.displayMetrics.heightPixels
@@ -411,6 +420,210 @@ class GameActivity : ComponentActivity() {
         launcherView = root
         container.addView(root, FrameLayout.LayoutParams(-1, -1))
         play.requestFocus()
+    }
+
+
+    private var settingsView: View? = null
+
+    /** Ajustes del juego (estilo del port de Strikers): menu lateral por categorias + tarjetas con interruptores. */
+    private var pauseSettings = false
+
+    private fun showSettings(startTab: Int = 0, paused: Boolean = false) {
+        settingsView?.let { container.removeView(it) }
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        val base = listOf("Pantalla", "Rendimiento", "Controles", "Juego", "Acerca de")
+        val tabs = if (paused) listOf("Pausa") + base else base
+        val pauseKeys = listOf("resume", "edit controls", "save state", "load state", "partidas guardadas", "reset game",
+            "editar mini", "mi dispositivo", "patch game", "import mod", "import save", "back to original", "game is stored",
+            "move game", "restart", "quit", "probar sonido", "quitar sonido", "asistente multijugador", "red psp - ip")
+        fun tr(n: String) = when (n.lowercase()) {
+            "resume" -> "Continuar"
+            "edit controls" -> "Editar controles en pantalla"
+            "save state" -> "Guardar partida"
+            "load state" -> "Cargar partida"
+            "reset game" -> "Reiniciar el juego"
+            "quit" -> "Salir"
+            else -> n
+        }
+        var tab = startTab
+        val root = FrameLayout(this)
+        root.setBackgroundColor(if (paused) 0xE6090A10.toInt() else 0xF2090A10.toInt())
+        root.isClickable = true
+
+        fun tv(text: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
+            this.text = text
+            setTextColor(color)
+            textSize = size
+        }
+        fun glass() = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = px(16).toFloat()
+            setColor(0x1AFFFFFF)
+            setStroke(px(1), 0x29FFFFFF)
+        }
+        fun toggle(on: Boolean): View {
+            val box = FrameLayout(this)
+            box.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = px(14).toFloat()
+                setColor(if (on) 0xFF1A82FF.toInt() else 0x44FFFFFF)
+            }
+            val knob = View(this).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.WHITE)
+                }
+            }
+            box.addView(knob, FrameLayout.LayoutParams(px(20), px(20), Gravity.CENTER_VERTICAL or (if (on) Gravity.END else Gravity.START)).apply {
+                setMargins(px(4), 0, px(4), 0)
+            })
+            return box
+        }
+
+        val sidebar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tabBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tabScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(tabBox) }
+        val pane = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val paneScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(pane) }
+
+        // Categoria de cada opcion del menu, segun su texto.
+        fun tabOf(label: String): Int {
+            val l = label.lowercase()
+            return when {
+                listOf("screen filter", "resolution", "resolución", "límite", "resolucion", "pantalla ds", "pantallas ds", "tamano", "mini pantalla",
+                    "invertir", "renderer", "texturas", "psp graphics").any { l.startsWith(it) } -> 0
+                listOf("modo ", "ligero", "rendimiento", "ds rendimiento", "3ds rendimiento", "3ds reloj", "reloj cpu", "optimize",
+                    "n64", "psp salto", "psp backend", "fps", "panel de").any { l.startsWith(it) } -> 1
+                listOf("touch controls", "controllers", "wii controller", "estilo de controles").any { l.startsWith(it) } -> 2
+                else -> 3
+            }
+        }
+        // No tienen sentido antes de arrancar el juego (necesitan la partida en marcha o la pantalla del juego).
+        val skip = listOf("resume", "edit controls", "editar mini", "patch game", "import mod", "import save", "load game",
+            "back to original", "game is stored", "move game", "probar sonido", "quitar sonido", "asistente multijugador",
+            "red psp - ip", "restart game", "restart ", "save state", "load state", "reset game", "partidas guardadas", "mi dispositivo",
+            "resolution:", "3ds resolucion", "resolucion de pantalla")
+
+        fun rebuild() {
+            sidebar.removeAllViews()
+            sidebar.addView(tv("Ajustes", 22f).apply {
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(px(6), 0, 0, px(8))
+            })
+            sidebar.addView(tabScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            tabBox.removeAllViews()
+            tabs.forEachIndexed { i, name ->
+                tabBox.addView(tv(name, 15f, if (i == tab) Color.WHITE else 0x99FFFFFF.toInt()).apply {
+                    setPadding(px(16), px(9), px(12), px(9))
+                    isClickable = true
+                    isFocusable = true
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = px(12).toFloat()
+                        setColor(if (i == tab) 0x2EFFFFFF else Color.TRANSPARENT)
+                    }
+                    setOnClickListener { tab = i; rebuild() }
+                }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(4) })
+            }
+            sidebar.addView(TextView(this).apply {
+                text = "Hecho"
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                isClickable = true
+                isFocusable = true
+                background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = px(40).toFloat(); setColor(0xFF1A82FF.toInt()) }
+                setOnClickListener { closeSettings() }
+            }, LinearLayout.LayoutParams(-1, px(42)).apply { topMargin = px(8) })
+
+            pane.removeAllViews()
+            val cat = if (paused) tab - 1 else tab
+            if (cat == 4) {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(px(18), px(14), px(18), px(14))
+                    background = glass()
+                }
+                card.addView(tv(config.title, 16f))
+                card.addView(tv("Juego convertido con RaineyWrapper · " + systemLabel(), 12f, 0x99FFFFFF.toInt()).apply { setPadding(0, px(4), 0, px(10)) })
+                card.addView(tv("Rendimiento y datos de tu equipo", 14f, 0xFF7EA0FF.toInt()).apply {
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { showDeviceInfo() }
+                })
+                pane.addView(card, LinearLayout.LayoutParams(-1, -2))
+                pane.addView(tv(
+                    "Proyecto no oficial, sin vinculo con Nintendo ni con ninguna otra empresa. " +
+                        "Ningun archivo del juego acompana esta aplicacion; usa tu propia copia.",
+                    11f, 0x80FFFFFF.toInt(),
+                ).apply { setPadding(px(6), px(10), px(6), 0) })
+                return
+            }
+            val items = menuItems().filter { item ->
+                val label = item.label()
+                if (cat == -1) pauseKeys.any { label.lowercase().startsWith(it) }
+                else skip.none { label.lowercase().startsWith(it) } && tabOf(label) == cat
+            }
+            if (items.isEmpty()) {
+                pane.addView(tv("No hay opciones en esta seccion para este juego.", 13f, 0x99FFFFFF.toInt()).apply { setPadding(px(6), px(6), 0, 0) })
+                return
+            }
+            val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = glass() }
+            items.forEachIndexed { idx, item ->
+                val label = item.label()
+                val cut = label.indexOf(": ")
+                val name = tr(if (cut > 0) label.substring(0, cut) else label)
+                val value = if (cut > 0) label.substring(cut + 2) else ""
+                val low = value.lowercase()
+                val isSwitch = low == "si" || low == "no" || low == "on" || low == "off"
+                val enabled = item.enabled()
+                val line = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(px(18), px(14), px(18), px(14))
+                    isClickable = enabled
+                    isFocusable = enabled
+                    alpha = if (enabled) 1f else 0.4f
+                    setOnClickListener {
+                        item.action()
+                        if (paused && !menu.isOpen) {
+                            closeSettings()
+                            return@setOnClickListener
+                        }
+                        postDelayed({ if (settingsView != null) rebuild() }, 200)
+                    }
+                }
+                line.addView(tv(name, 15f), LinearLayout.LayoutParams(0, -2, 1f))
+                when {
+                    isSwitch -> line.addView(toggle(low == "si" || low == "on"), LinearLayout.LayoutParams(px(46), px(28)))
+                    value.isNotEmpty() -> line.addView(tv(value, 13f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(-2, -2))
+                }
+                card.addView(line, LinearLayout.LayoutParams(-1, -2))
+                if (idx < items.size - 1) card.addView(View(this).apply { setBackgroundColor(0x1FFFFFFF) }, LinearLayout.LayoutParams(-1, 1))
+            }
+            pane.addView(card, LinearLayout.LayoutParams(-1, -2))
+            pane.addView(tv("Los cambios que necesitan reiniciar reinician el juego solos.", 11f, 0x80FFFFFF.toInt()).apply { setPadding(px(6), px(10), px(6), 0) })
+        }
+        rebuild()
+        settingsRefresh = { rebuild() }
+
+        val landscape = resources.displayMetrics.widthPixels >= resources.displayMetrics.heightPixels
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(px(26), px(12), px(26), px(12))
+        }
+        content.addView(sidebar, LinearLayout.LayoutParams(if (landscape) px(190) else px(130), -1))
+        content.addView(paneScroll, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = px(18) })
+        root.addView(content, FrameLayout.LayoutParams(-1, -1))
+        settingsView = root
+        container.addView(root, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun closeSettings() {
+        pauseSettings = false
+        settingsRefresh = null
+        settingsView?.let { container.removeView(it) }
+        settingsView = null
+        if (menu.isOpen) closeMenu()
     }
 
     private fun prepareAndStart() {
@@ -574,7 +787,7 @@ class GameActivity : ComponentActivity() {
             setTextColor(Color.WHITE)
             setShadowLayer(4f, 0f, 0f, Color.BLACK)
             textSize = 14f
-            visibility = if (fpsCounterEnabled()) View.VISIBLE else View.GONE
+            visibility = if (fpsCounterEnabled() || perfPanelEnabled()) View.VISIBLE else View.GONE
         }.also {
             val top = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 13 / 100
             container.addView(it, FrameLayout.LayoutParams(
@@ -598,10 +811,23 @@ class GameActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                var tick = 0
+                var temp = "--"
                 while (true) {
-                    fpsLabel?.takeIf { it.visibility == View.VISIBLE && gameRunning }?.let {
-                        it.text = String.format(java.util.Locale.US, "%.1f FPS", view.getFps())
+                    if (gameRunning) {
+                        val panel = perfPanelEnabled()
+                        fpsLabel?.let { lbl ->
+                            if (panel) {
+                                if (tick % 3 == 0) temp = withContext(Dispatchers.IO) { tempText() }
+                                lbl.visibility = View.VISIBLE
+                                lbl.text = perfLine(view.getFps(), temp)
+                            } else if (lbl.visibility == View.VISIBLE && fpsCounterEnabled()) {
+                                lbl.text = String.format(java.util.Locale.US, "%.1f FPS", view.getFps())
+                            }
+                        }
+                        if (tick % 20 == 5) batteryNotice()
                     }
+                    tick++
                     delay(1_000)
                 }
             }
@@ -857,6 +1083,10 @@ class GameActivity : ComponentActivity() {
             menu.close()
             openMiniEditor()
         }.takeIf { isDualScreen() && dsOne() == 3 },
+        GameMenu.Item({ "Resolución interna: " + internalResOptions().getOrElse(internalResCurrent()) { "-" } }) {
+            pickChoice("Resolución interna", internalResOptions(), internalResCurrent()) { setInternalRes(it) }
+        },
+        GameMenu.Item({ "Límite de fotogramas: " + frameLimitLabel() }) { pickFrameLimit() },
         GameMenu.Item({ "Resolucion de pantalla: " + resScalePct() + "%" }) {
             prefs().edit().putInt(PREF_RES_SCALE, (resScale() + 1) % 4).commit()
             lastResW = 0
@@ -956,7 +1186,13 @@ class GameActivity : ComponentActivity() {
         GameMenu.Item({ "FPS counter: " + if (fpsCounterEnabled()) "On" else "Off" }) {
             val enabled = !fpsCounterEnabled()
             prefs().edit().putBoolean(PREF_FPS, enabled).apply()
-            fpsLabel?.visibility = if (enabled) View.VISIBLE else View.GONE
+            fpsLabel?.visibility = if (enabled || perfPanelEnabled()) View.VISIBLE else View.GONE
+            menu.refresh()
+        },
+        GameMenu.Item({ "Panel de rendimiento: " + (if (perfPanelEnabled()) "si" else "no") }) {
+            val on = !perfPanelEnabled()
+            prefs().edit().putBoolean(PREF_PERF_PANEL, on).apply()
+            fpsLabel?.visibility = if (on || fpsCounterEnabled()) View.VISIBLE else View.GONE
             menu.refresh()
         },
         GameMenu.Item({ "Touch controls: " + if (touchControlsEnabled()) "On" else "Off" }) {
@@ -1086,6 +1322,136 @@ class GameActivity : ComponentActivity() {
         listOfNotNull(listOf(null, "80%", "70%", "60%")[dolphinClock()]?.let { Variable("dolphin_cpu_clock_rate", it) })
 
     /** Muestra la GPU y su nivel (0 a 4) para ver que perfil le toca; se puede copiar y mandar. */
+    private var batteryWarned = false
+    private var settingsRefresh: (() -> Unit)? = null
+
+    /** Lista de opciones con boton de radio (como en el port de Strikers). */
+    private fun pickChoice(title: String, options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(options.toTypedArray(), selected) { d, which ->
+                d.dismiss()
+                onPick(which)
+                settingsRefresh?.invoke()
+                if (menu.isOpen) menu.refresh()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun internalResOptions(): List<String> {
+        val lv = InternalResolution.levels(config.system)
+        return when {
+            config.system == "3ds" -> listOf("1x (nativa)", "2x", "3x", "4x")
+            lv.isNotEmpty() -> lv.map { it.label }
+            else -> listOf("Seguir la pantalla (100%)", "75%", "60%", "50%")
+        }
+    }
+
+    private fun internalResCurrent(): Int {
+        val lv = InternalResolution.levels(config.system)
+        return when {
+            config.system == "3ds" -> azaharRes()
+            lv.isNotEmpty() -> resolutionLevel()
+            else -> resScale()
+        }
+    }
+
+    private fun setInternalRes(i: Int) {
+        val lv = InternalResolution.levels(config.system)
+        when {
+            config.system == "3ds" -> prefs().edit().putInt(PREF_3DS_RES, i).commit()
+            lv.isNotEmpty() -> prefs().edit().putInt(PREF_RESOLUTION, i).commit()
+            else -> {
+                prefs().edit().putInt(PREF_RES_SCALE, i).commit()
+                lastResW = 0
+                retroView?.let { applyResScale(it) }
+                return
+            }
+        }
+        if (gameRunning) restartGame()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun displayRates(): List<Int> {
+        val display = windowManager.defaultDisplay
+        val cur = display.mode
+        return display.supportedModes
+            .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+            .map { Math.round(it.refreshRate) }.distinct().sorted()
+    }
+
+    private fun frameLimitChoices(): List<Pair<Int, String>> =
+        listOf(0 to "Recomendado (60 Hz)", -1 to "Según la pantalla") + displayRates().filter { it != 60 }.map { it to "$it Hz" }
+
+    private fun frameLimitLabel(): String {
+        val v = prefs().getInt(PREF_FRAME_LIMIT, 0)
+        return frameLimitChoices().firstOrNull { it.first == v }?.second ?: "Recomendado (60 Hz)"
+    }
+
+    private fun pickFrameLimit() {
+        val ch = frameLimitChoices()
+        val cur = ch.indexOfFirst { it.first == prefs().getInt(PREF_FRAME_LIMIT, 0) }.coerceAtLeast(0)
+        pickChoice("Límite de fotogramas", ch.map { it.second }, cur) { i ->
+            prefs().edit().putInt(PREF_FRAME_LIMIT, ch[i].first).commit()
+            preferSixtyHz()
+            if (gameRunning) restartGame()
+        }
+    }
+
+    private fun perfPanelEnabled() = prefs().getBoolean(PREF_PERF_PANEL, false)
+
+    /** Porcentaje de bateria (-1 si no se puede leer) y si esta cargando. */
+    private fun batteryInfo(): Pair<Int, Boolean> {
+        val b = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return -1 to false
+        val level = b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+        val scale = b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+        val st = b.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+        val charging = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING || st == android.os.BatteryManager.BATTERY_STATUS_FULL
+        return (if (level < 0 || scale <= 0) -1 else level * 100 / scale) to charging
+    }
+
+    /** Linea del panel de rendimiento: FPS, RAM libre, temperatura y bateria. */
+    private fun perfLine(fps: Any, temp: String): String {
+        val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+        val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val t = temp.split(", ").take(2).joinToString(" ")
+        val (pct, _) = batteryInfo()
+        return String.format(
+            java.util.Locale.US, "%.1f FPS  |  RAM libre %.1f GB  |  %s  |  bat %d%%",
+            fps, mi.availMem / 1073741824.0, t, pct,
+        )
+    }
+
+    /** Aviso unico cuando la bateria esta baja; si se puede, un toque activa el modo ligero. */
+    private fun batteryNotice() {
+        if (batteryWarned) return
+        val (pct, charging) = batteryInfo()
+        if (pct !in 0..15 || charging) return
+        batteryWarned = true
+        val canLite = !liteMode() && config.system in listOf("psp", "wii", "gamecube", "gc", "3ds", "nds", "n64")
+        val d = resources.displayMetrics.density
+        val pill = TextView(this).apply {
+            text = "Bateria al $pct%. " + (if (canLite) "Toca aqui para activar el modo ligero." else "Conecta el cargador.")
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (10 * d).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 30 * d
+                setColor(0xE6202028.toInt())
+            }
+            if (canLite) setOnClickListener {
+                setLite(true)
+                toast("Modo ligero activado. Reinicia el juego para aplicarlo")
+                container.removeView(this)
+            }
+        }
+        container.addView(pill, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ).apply { topMargin = (18 * d).toInt() })
+        pill.postDelayed({ runCatching { container.removeView(pill) } }, 9_000)
+    }
+
     /** Temperaturas que el equipo deja leer (bateria y zonas termicas de CPU/GPU/SoC); "--" si no hay ninguna. */
     private fun tempText(): String {
         val parts = mutableListOf<String>()
@@ -1407,7 +1773,7 @@ class GameActivity : ComponentActivity() {
         } catch (e: Exception) { }
     }
 
-    private fun screenSize() = prefs().getInt(PREF_SCREEN_SIZE, if (isDualScreen()) 4 else 0).coerceIn(0, 4)
+    private fun screenSize() = prefs().getInt(PREF_SCREEN_SIZE, 4).coerceIn(0, 4)
 
     private fun screenSizeLabel() =
         listOf("normal", "grande (+15%)", "mas grande (+30%)", "llenar (recorta bordes)", "estirar (deforma)")[screenSize()]
@@ -2080,12 +2446,26 @@ class GameActivity : ComponentActivity() {
         heldCombo.clear()
         pauseEmulation()
         menu.open()
+        pauseSettings = true
+        showSettings(0, true)
+        // El menu viejo sigue existiendo (para pausar y leer el mando) pero no se ve ni toma el foco.
+        menu.alpha = 0f
+        (menu as? android.view.ViewGroup)?.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        settingsView?.requestFocus()
     }
 
     private fun closeMenu() {
         if (!menu.isOpen) return
         menu.close()
+        menu.alpha = 1f
+        (menu as? android.view.ViewGroup)?.descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
         resumeEmulation()
+        if (pauseSettings) {
+            pauseSettings = false
+            settingsRefresh = null
+            settingsView?.let { container.removeView(it) }
+            settingsView = null
+        }
     }
 
     private fun pauseEmulation() {
@@ -2232,11 +2612,17 @@ class GameActivity : ComponentActivity() {
      */
     @Suppress("DEPRECATION")
     private fun preferSixtyHz() {
+        val limit = prefs().getInt(PREF_FRAME_LIMIT, 0)
+        if (limit < 0) {
+            window.attributes = window.attributes.apply { preferredDisplayModeId = 0 }
+            return
+        }
+        val target = if (limit == 0) 60f else limit.toFloat()
         val display = windowManager.defaultDisplay
         val current = display.mode
         val mode = display.supportedModes
             .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
-            .minByOrNull { kotlin.math.abs(it.refreshRate - 60f) } ?: return
+            .minByOrNull { kotlin.math.abs(it.refreshRate - target) } ?: return
         window.attributes = window.attributes.apply { preferredDisplayModeId = mode.modeId }
     }
 
@@ -2263,6 +2649,11 @@ class GameActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (message != null) return super.dispatchKeyEvent(translateForUi(event))
+        if (settingsView != null) {
+            if (event.action == KeyEvent.ACTION_UP &&
+                (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_B)) closeSettings()
+            return if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_B) true else super.dispatchKeyEvent(event)
+        }
         if (menu.isOpen) return handleMenuKey(event)
 
         val code = event.keyCode
