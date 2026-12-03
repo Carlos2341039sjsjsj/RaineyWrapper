@@ -199,6 +199,15 @@
         "scph5502.bin"
       ]
     },
+    "ps2": {
+      "name": "PlayStation 2",
+      "core": "armsx2",
+      "extensions": ["iso", "chd", "cso", "zso", "mdf", "nrg", "bin"],
+      "folders": ["ps2", "playstation2", "pcsx2"],
+      "disc": true,
+      "bios": ["pcsx2/bios/*.bin"],
+      "biosRequired": true
+    },
     "pce": {
       "name": "PC Engine / TurboGrafx-16",
       "core": "mednafen_pce_fast",

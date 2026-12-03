@@ -22,10 +22,10 @@ object InternalResolution {
     /** Levels per system, native first. Systems without upscaling get an empty list. */
     fun levels(system: String): List<Level> = when (system) {
         // PCSX2 offers 1x, 2x, 4x, 8x; 4x and up is far beyond a handheld GPU.
-        "ps2" -> listOf(
-            Level("1x (native)", Variable("pcsx2_upscale_multiplier", "1x (Native)")),
-            Level("2x", Variable("pcsx2_upscale_multiplier", "2x")),
-        )
+        // ARMSX2: 1x, 2x, 3x (4x es demasiado para un telefono).
+        "ps2" -> listOf("1x", "2x", "3x").mapIndexed { i, v ->
+            Level(if (i == 0) "1x (native)" else v, Variable("armsx2_upscale", v))
+        }
         "gamecube", "wii" -> (1..3).map { Level(if (it == 1) "1x (native)" else "${it}x", Variable("dolphin_efb_scale", "$it")) }
         "dreamcast" -> listOf("640x480", "1280x960", "1920x1440").mapIndexed { i, res ->
             Level(if (i == 0) "1x (native)" else "${i + 1}x", Variable("reicast_internal_resolution", res))

@@ -63,6 +63,7 @@ class GameActivity : ComponentActivity() {
         private const val PREF_PAD_MODE = "pad_mode"
         private const val PREF_MOD_PATH = "mod_path"
         private const val PREF_PSP_GFX = "psp_gfx_level"
+        private const val PREF_PS2_OPT = "ps2_opt_level"
         private const val PREF_DOLPHIN_CLOCK = "dolphin_clock_level"
         private const val PREF_PSP_FS = "psp_frameskip_level"
         private const val PREF_PSP_CHEATS = "psp_cheats"
@@ -124,6 +125,7 @@ class GameActivity : ComponentActivity() {
     private var startedMultiplayer = 0
     private var startedDolphin = 1
     private var startedPspGfx = 0
+    private var startedPs2 = 1
     private var startedPspFs = 0
     private var startedN64 = 0
     private var currentRom: File? = null
@@ -701,6 +703,7 @@ class GameActivity : ComponentActivity() {
         startedMultiplayer = multiplayerLevel()
         startedDolphin = dolphinLevel()
         startedPspGfx = pspGfxLevel()
+        startedPs2 = ps2Level()
         startedPspFs = pspFsLevel()
         startedN64 = n64Level()
         startedPspBackend = pspBackend()
@@ -864,17 +867,12 @@ class GameActivity : ComponentActivity() {
             Variable("dolphin_ir_mode", "0"),
         )
         "ps2" -> arrayOf(
-            // Vulkan: far lower per-draw CPU cost than GL ES on mobile GPUs (GL ES was driver-bound).
-            Variable("pcsx2_renderer", "Vulkan"),
-            // Mali has no dual-source blending, which PCSX2's Vulkan blending otherwise assumes;
-            // maximum accuracy does those blends in the shader via framebuffer fetch instead.
-            Variable("pcsx2_blending_accuracy", "Maximum"),
-            // The emulated PS2 CPU (EE) is then the bottleneck; most games don't use its full budget,
-            // so emulate fewer cycles (the usual Android speed hack).
-            Variable("pcsx2_ee_cycle_rate", "60% (Underclock)"),
-            Variable("pcsx2_ee_cycle_skip", "Mild Underclock"),
-            Variable("pcsx2_ee_accurate_fpu", "disabled"),
-        )
+            // LibretroDroid solo ofrece OpenGL ES (3.2 en Mali-G52); Vulkan queda fuera.
+            Variable("armsx2_renderer", "OpenGL"),
+            Variable("armsx2_mtvu", "enabled"),
+            Variable("armsx2_instant_vu1", "enabled"),
+            Variable("armsx2_show_fps", "disabled"),
+        ) + ps2Vars()
         // TGB Dual: emulate two Game Boys side by side, linked by cable (restart to apply).
         "gb2" -> arrayOf(Variable("tgbdual_gblink_enable", "enabled"))
         "3ds" -> azaharVariables()
@@ -1064,7 +1062,7 @@ class GameActivity : ComponentActivity() {
         GameMenu.Item({ "Modo estable (100% de velocidad)" }) {
             setStable()
             restartGame()
-        }.takeIf { config.system in listOf("nds", "3ds", "wii", "gamecube", "gc") },
+        }.takeIf { config.system in listOf("nds", "3ds", "wii", "gamecube", "gc", "ps2") },
         GameMenu.Item({ "Pantallas DS: " + (if (dsLandscape()) "horizontal" else "vertical") }) {
             prefs().edit().putBoolean(PREF_DS_LAND, !dsLandscape()).commit()
             restartGame()
@@ -1171,6 +1169,10 @@ class GameActivity : ComponentActivity() {
             prefs().edit().putInt(PREF_DOLPHIN_OPT, (dolphinLevel() + 1) % 4).apply()
             menu.refresh()
         }.takeIf { config.system in listOf("wii", "gamecube", "gc") },
+        GameMenu.Item({ "Optimize: " + ps2Label() }) {
+            prefs().edit().putInt(PREF_PS2_OPT, (ps2Level() + 1) % 3).commit()
+            restartGame()
+        }.takeIf { config.system == "ps2" },
         GameMenu.Item({ "Wii controller: " + wiiController().label }) {
             val next = WiiController.entries[(wiiController().ordinal + 1) % WiiController.entries.size]
             prefs().edit().putString(PREF_WII_CONTROLLER, next.name).apply()
@@ -1184,6 +1186,7 @@ class GameActivity : ComponentActivity() {
                 resolutionLevel() != startedResolution -> "Restart game to apply resolution"
                 multiplayerLevel() != startedMultiplayer -> "Restart game to apply multiplayer"
                 dolphinLevel() != startedDolphin -> "Restart game to apply optimize"
+                ps2Level() != startedPs2 -> "Restart game to apply optimize"
                 pspGfxLevel() != startedPspGfx -> "Restart game to apply graphics"
                 pspFsLevel() != startedPspFs -> "Restart game to apply frameskip"
                 n64Level() != startedN64 -> "Restart game to apply N64 optimizacion"
@@ -1548,7 +1551,7 @@ class GameActivity : ComponentActivity() {
         3 -> "0"
         else -> if (isHeavySystem()) "2" else "0"
     }
-    private fun audioBuf() = prefs().getInt(PREF_AUDIO_BUF, 0).coerceIn(0, 2)
+    private fun audioBuf() = prefs().getInt(PREF_AUDIO_BUF, if (config.system == "ps2") 1 else 0).coerceIn(0, 2)
 
     /** Sistemas que en un celular de gama media/baja suelen ir por debajo de la velocidad real. */
     private fun isHeavySystem() = config.system in listOf("psp", "3ds", "nds", "wii", "gamecube", "gc", "n64", "ps2", "dreamcast")
@@ -1865,6 +1868,7 @@ class GameActivity : ComponentActivity() {
         when (config.system) {
             "nds" -> e.putBoolean(PREF_DS_PERF, true).putInt(PREF_DS_SOUND, 1)
             "3ds" -> e.putBoolean(PREF_3DS_PERF, true).putInt(PREF_3DS_RES, 0).putInt(PREF_3DS_CLOCK, 0)
+            "ps2" -> e.putInt(PREF_PS2_OPT, 0).putInt(PREF_RESOLUTION, 0)
             else -> e.putInt(PREF_DOLPHIN_OPT, 0).putInt(PREF_RESOLUTION, 0).putInt(PREF_DOLPHIN_CLOCK, 0)
         }
         e.commit()
@@ -1957,6 +1961,7 @@ class GameActivity : ComponentActivity() {
         if (config.system == "psp") e.putInt(PREF_PSP_GFX, if (on) 1 else 0)
         else if (config.system == "3ds") e.putBoolean(PREF_3DS_PERF, on).putInt(PREF_3DS_RES, 0).putInt(PREF_3DS_CLOCK, if (on) 1 else 0)
         else if (config.system == "nds") e.putBoolean(PREF_DS_PERF, on)
+        else if (config.system == "ps2") e.putInt(PREF_PS2_OPT, if (on) 0 else 1)
         else if (config.system == "n64") e.putInt(PREF_N64_OPT, if (on) 1 else 0)
         else e.putInt(PREF_DOLPHIN_OPT, if (on) 0 else 1)
         if (on) e.putInt(PREF_RESOLUTION, 0)
@@ -2416,6 +2421,17 @@ class GameActivity : ComponentActivity() {
     private fun multiplayerLabel(): String {
         return PpssppMultiplayer.levels()[multiplayerLevel()].label
     }
+    /** PS2: 0 Rendimiento, 1 Equilibrado, 2 Calidad (ciclos del procesador EE y salto de ciclos; reinicia el juego). */
+    private fun ps2Level(): Int = prefs().getInt(PREF_PS2_OPT, 1).coerceIn(0, 2)
+
+    private fun ps2Label(): String = listOf("Rendimiento", "Equilibrado", "Calidad")[ps2Level()]
+
+    private fun ps2Vars(): Array<Variable> = when (ps2Level()) {
+        0 -> arrayOf(Variable("armsx2_ee_cycle_rate", "60%"), Variable("armsx2_ee_cycle_skip", "moderate"))
+        1 -> arrayOf(Variable("armsx2_ee_cycle_rate", "80%"), Variable("armsx2_ee_cycle_skip", "mild"))
+        else -> arrayOf(Variable("armsx2_ee_cycle_rate", "100%"), Variable("armsx2_ee_cycle_skip", "disabled"))
+    }
+
     private fun dolphinLevel(): Int {
         return prefs().getInt(PREF_DOLPHIN_OPT, 1).coerceIn(0, 3)
     }
