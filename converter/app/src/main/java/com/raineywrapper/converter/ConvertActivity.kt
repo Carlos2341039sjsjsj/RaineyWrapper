@@ -83,7 +83,9 @@ class ConvertActivity : GamepadActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         romFile = File(intent.getStringExtra(EXTRA_ROM)!!)
-        systems = Systems.all(this)
+        // Sistemas ocultos de la lista: Game Boy 2 jugadores, PC Engine, Atari 2600 / Lynx, Neo Geo Pocket, juego web HTML5 y Unity por enlace.
+        val hidden = listOf("link cable", "2 players", "pc engine", "turbografx", "atari 2600", "atari lynx", "neo geo pocket", "html5", "unity")
+        systems = Systems.all(this).filterNot { s -> hidden.any { s.name.contains(it, ignoreCase = true) } }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (!busy) finish()

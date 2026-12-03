@@ -257,6 +257,11 @@ class WebGameActivity : ComponentActivity() {
     private fun closeSettings() {
         settingsView?.let { container.removeView(it) }
         settingsView = null
+        if (pausePanel) {
+            pausePanel = false
+            web?.evaluateJavascript("window.__pp&&window.__pp(0)", null)
+            focusGame()
+        }
     }
 
     private fun checkAndStart() {
@@ -929,19 +934,16 @@ window.addEventListener("DOMContentLoaded", function () {
 
     // ---------------------------------------------------------------- menu y mover el juego
 
+    private var pausePanel = false
+
     private fun showMenu() {
-        if (dialog?.isShowing == true) return
+        if (dialog?.isShowing == true || settingsView != null || launcherView != null) return
         releaseKeys()
-        val items = menuEntries()
         web?.evaluateJavascript("window.__pp&&window.__pp(1)", null)
-        dialog = AlertDialog.Builder(this)
-            .setTitle(config.title)
-            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
-            .setOnDismissListener {
-                web?.evaluateJavascript("window.__pp&&window.__pp(0)", null)
-                focusGame()
-            }
-            .show()
+        pausePanel = true
+        val v = WebLauncher.settings(this, { menuEntries() }, true) { closeSettings() }
+        settingsView = v
+        container.addView(v, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun menuEntries(): MutableList<Pair<String, () -> Unit>> {

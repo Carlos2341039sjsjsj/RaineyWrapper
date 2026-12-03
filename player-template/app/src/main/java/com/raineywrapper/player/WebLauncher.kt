@@ -169,9 +169,15 @@ object WebLauncher {
         "editar botones", "teclado del celular", "registro de bajones",
     )
 
+    /** Opciones de la pestana "Pausa" (solo cuando se abre con el boton de pausa dentro del juego). */
+    private val PAUSE_KEYS = listOf("continuar", "editar botones", "recargar", "mover el juego", "salir")
+
+    private fun isPauseItem(label: String) = PAUSE_KEYS.any { label.lowercase().startsWith(it) }
+
     private fun tabOf(label: String): Int {
         val l = label.lowercase()
         return when {
+            listOf("controles en", "tipo de controles", "teclado del celular").any { l.startsWith(it) } -> 1
             listOf("pantalla:", "calidad", "resolucion", "medidor", "modo grabacion", "modo ligero", "sonido de flash").any { l.startsWith(it) } -> 0
             listOf("cruz", "teclas").any { l.startsWith(it) } -> 1
             else -> 2
@@ -179,8 +185,8 @@ object WebLauncher {
     }
 
     /** Ajustes en pantalla completa: menu lateral, tarjetas con interruptores y boton Hecho. */
-    fun settings(a: Activity, entries: () -> List<Pair<String, () -> Unit>>, onDone: () -> Unit): View {
-        val tabs = listOf("Pantalla", "Controles", "Juego")
+    fun settings(a: Activity, entries: () -> List<Pair<String, () -> Unit>>, paused: Boolean = false, onDone: () -> Unit): View {
+        val tabs = if (paused) listOf("Pausa", "Pantalla", "Controles", "Juego") else listOf("Pantalla", "Controles", "Juego")
         var tab = 0
         val root = FrameLayout(a)
         root.setBackgroundColor(0xF2090A10.toInt())
@@ -235,7 +241,11 @@ object WebLauncher {
             }, LinearLayout.LayoutParams(-1, px(a, 42)).apply { topMargin = px(a, 14) })
 
             pane.removeAllViews()
-            val items = entries().filter { e -> SKIP.none { e.first.lowercase().startsWith(it) } && tabOf(e.first) == tab }
+            val cat = if (paused) tab - 1 else tab
+            val items = entries().filter { e ->
+                if (paused) (if (cat == -1) isPauseItem(e.first) else !isPauseItem(e.first) && tabOf(e.first) == cat)
+                else SKIP.none { e.first.lowercase().startsWith(it) } && tabOf(e.first) == cat
+            }
             if (items.isEmpty()) {
                 pane.addView(tv(a, "No hay opciones en esta seccion para este juego.", 13f, 0x99FFFFFF.toInt()).apply { setPadding(px(a, 6), px(a, 6), 0, 0) })
                 return
@@ -256,7 +266,12 @@ object WebLauncher {
                     isFocusable = true
                     setOnClickListener {
                         item.second()
-                        postDelayed({ rebuild() }, 250)
+                        if (paused && isPauseItem(label)) {
+                            onDone()
+                            return@setOnClickListener
+                        }
+                        root.bringToFront()
+                        postDelayed({ rebuild(); root.bringToFront() }, 250)
                     }
                 }
                 line.addView(tv(a, name, 15f), LinearLayout.LayoutParams(0, -2, 1f))
