@@ -129,6 +129,7 @@ class GameActivity : ComponentActivity() {
     private var startedPs2 = 1
     private var perfWatch: PerfWatch? = null
     private var perfPillCount = 0
+    private var swapBtn: TextView? = null
     private var startedPspFs = 0
     private var startedN64 = 0
     private var currentRom: File? = null
@@ -808,6 +809,37 @@ class GameActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             ).apply { topMargin = top })
         }
+        if (isDualScreen()) {
+            // Boton ⇄ a la derecha del menu: cambia entre la pantalla de arriba y la de abajo. Mantenerlo apretado vuelve a "arriba + mini abajo".
+            val shortSide = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels).toFloat()
+            val size = (shortSide * 0.086f).toInt()
+            swapBtn = TextView(this).apply {
+                text = "⇄"
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                textSize = 20f
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = size / 2f
+                    setColor(0x33000000)
+                    setStroke(2, 0xCCFFFFFF.toInt())
+                }
+                visibility = View.GONE
+                setOnClickListener {
+                    swapScreens(view)
+                    toast(if (dsOne() == 1) "Pantalla de arriba" else "Pantalla de abajo")
+                }
+                setOnLongClickListener {
+                    prefs().edit().putInt(PREF_DS_ONE, 3).commit()
+                    toast("Arriba + mini abajo")
+                    restartGame()
+                    true
+                }
+            }
+            container.addView(swapBtn, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = (shortSide * 0.039f).toInt()
+                marginStart = (shortSide * 0.125f * 2).toInt()
+            })
+        }
         container.addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         lifecycleScope.launch {
@@ -846,6 +878,7 @@ class GameActivity : ComponentActivity() {
                             }
                         }
                         if (tick % 20 == 5) batteryNotice()
+                        swapBtn?.visibility = if (overlay?.visibility == View.VISIBLE && !menu.isOpen) View.VISIBLE else View.GONE
                         if (!menu.isOpen) {
                             val fpsNow = view.getFps().toFloat()
                             val verdict = withContext(Dispatchers.IO) { perfWatch?.sample(fpsNow, availMb(), thermalStatus(), batteryTempC()) }
@@ -1016,8 +1049,8 @@ class GameActivity : ComponentActivity() {
             closeMenu()
             overlay?.beginEdit()
         },
-        GameMenu.Item({ "Save state" }, { gameRunning }) { saveState() },
-        GameMenu.Item({ "Load state" }, { gameRunning && saves.hasState() }) { loadState() },
+        GameMenu.Item({ "Save state" }, { gameRunning && config.system != "3ds" }) { saveState() },
+        GameMenu.Item({ "Load state" }, { gameRunning && saves.hasState() && config.system != "3ds" }) { loadState() },
         GameMenu.Item({ "Partidas guardadas (ranuras y copia)" }, { gameRunning }) { showSlots() },
         GameMenu.Item({ "Pantalla de inicio: " + (if (launcherEnabled()) "si" else "no") }) {
             prefs().edit().putBoolean(PREF_LAUNCHER, !launcherEnabled()).commit()
@@ -2723,6 +2756,12 @@ class GameActivity : ComponentActivity() {
      * 3DS (Azahar): el nucleo tiene hilos propios y cierra el juego si se serializa con la emulacion pausada y desde
      * el hilo principal. Aqui se reanuda el juego y se guarda/carga en el hilo de emulacion, entre dos cuadros.
      */
+    private fun state3dsBlocked() {
+        perfWatch?.log("estado 3DS: bloqueado (el nucleo cierra el juego al serializar)")
+        toast("En 3DS el estado rapido no esta disponible (cierra el juego). Usa el guardado normal del propio juego.")
+    }
+
+    @Suppress("unused")
     private fun stateOn3ds(view: GLRetroView, slot: Int, save: Boolean) {
         closeMenu()
         toast(if (save) "Guardando estado..." else "Cargando estado...")
@@ -2761,7 +2800,7 @@ class GameActivity : ComponentActivity() {
     // written directly rather than queued onto the emulation thread.
     private fun saveState(slot: Int = 1) {
         val view = retroView ?: return
-        if (config.system == "3ds") { stateOn3ds(view, slot, true); return }
+        if (config.system == "3ds") { state3dsBlocked(); return }
         val ok = runCatching { saves.writeState(slot, view.serializeState(false)) }.getOrDefault(false)
         toast(if (ok) "State saved" else "Couldn't save state")
         closeMenu()
@@ -2769,7 +2808,7 @@ class GameActivity : ComponentActivity() {
 
     private fun loadState(slot: Int = 1) {
         val view = retroView ?: return
-        if (config.system == "3ds") { stateOn3ds(view, slot, false); return }
+        if (config.system == "3ds") { state3dsBlocked(); return }
         val data = saves.readState(slot)
         val ok = data != null && runCatching { view.unserializeState(data, false) }.getOrDefault(false)
         toast(if (ok) "State loaded" else "Couldn't load state")
