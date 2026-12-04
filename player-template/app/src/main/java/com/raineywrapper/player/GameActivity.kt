@@ -64,6 +64,7 @@ class GameActivity : ComponentActivity() {
         private const val PREF_MOD_PATH = "mod_path"
         private const val PREF_PSP_GFX = "psp_gfx_level"
         private const val PREF_PS2_OPT = "ps2_opt_level"
+        private const val PREF_AUTO_OPT = "auto_optimize"
         private const val PREF_DOLPHIN_CLOCK = "dolphin_clock_level"
         private const val PREF_PSP_FS = "psp_frameskip_level"
         private const val PREF_PSP_CHEATS = "psp_cheats"
@@ -126,6 +127,8 @@ class GameActivity : ComponentActivity() {
     private var startedDolphin = 1
     private var startedPspGfx = 0
     private var startedPs2 = 1
+    private var perfWatch: PerfWatch? = null
+    private var perfPillCount = 0
     private var startedPspFs = 0
     private var startedN64 = 0
     private var currentRom: File? = null
@@ -494,7 +497,7 @@ class GameActivity : ComponentActivity() {
                 listOf("screen filter", "resolution", "resolución", "límite", "resolucion", "pantalla ds", "pantallas ds", "tamano", "mini pantalla",
                     "invertir", "renderer", "texturas", "psp graphics").any { l.startsWith(it) } -> 0
                 listOf("modo ", "ligero", "rendimiento", "ds rendimiento", "3ds rendimiento", "3ds reloj", "reloj cpu", "optimize",
-                    "n64", "psp salto", "psp backend", "fps", "panel de").any { l.startsWith(it) } -> 1
+                    "n64", "psp salto", "psp backend", "fps", "panel de", "auto-optimizar", "registro de rendimiento").any { l.startsWith(it) } -> 1
                 listOf("touch controls", "controllers", "wii controller", "estilo de controles").any { l.startsWith(it) } -> 2
                 else -> 3
             }
@@ -815,6 +818,7 @@ class GameActivity : ComponentActivity() {
         lifecycleScope.launch {
             view.getGLRetroErrors().collect { code ->
                 Log.e(TAG, "Emulator error $code")
+                perfWatch?.log("ERROR del nucleo: $code")
                 Toast.makeText(this@GameActivity, "Emulator error ($code)", Toast.LENGTH_LONG).show()
                 finish()
             }
@@ -824,6 +828,11 @@ class GameActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 var tick = 0
                 var temp = "--"
+                if (perfWatch == null) {
+                    perfWatch = PerfWatch(this@GameActivity, config.system).also {
+                        it.header("ps2 optimize=" + ps2Level() + " resolucion=" + prefs().getInt(PREF_RESOLUTION, 0) + " ligero=" + liteMode())
+                    }
+                }
                 while (true) {
                     if (gameRunning) {
                         val panel = perfPanelEnabled()
@@ -837,6 +846,11 @@ class GameActivity : ComponentActivity() {
                             }
                         }
                         if (tick % 20 == 5) batteryNotice()
+                        if (!menu.isOpen) {
+                            val fpsNow = view.getFps().toFloat()
+                            val verdict = withContext(Dispatchers.IO) { perfWatch?.sample(fpsNow, availMb(), thermalStatus(), batteryTempC()) }
+                            if (verdict != null && autoOpt()) showPerfPill(verdict)
+                        }
                     }
                     tick++
                     delay(1_000)
@@ -905,7 +919,13 @@ class GameActivity : ComponentActivity() {
         Variable("dolphin_osd_enabled", "disabled"),
     )
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        perfWatch?.log("el sistema pide liberar memoria (nivel $level)")
+    }
+
     override fun onPause() {
+        perfWatch?.summary()
         // A normal pause means the chosen backend didn't crash the start.
         prefs().edit().putBoolean(PREF_BACKEND_TRIAL, false).apply()
         // The emulation thread is already paused at this point (lifecycle observers
@@ -1206,6 +1226,11 @@ class GameActivity : ComponentActivity() {
             fpsLabel?.visibility = if (on || fpsCounterEnabled()) View.VISIBLE else View.GONE
             menu.refresh()
         },
+        GameMenu.Item({ "Auto-optimizar: " + (if (autoOpt()) "si" else "no") }) {
+            prefs().edit().putBoolean(PREF_AUTO_OPT, !autoOpt()).apply()
+            menu.refresh()
+        },
+        GameMenu.Item({ "Registro de rendimiento" }) { showPerfLog() },
         GameMenu.Item({ "Touch controls: " + if (touchControlsEnabled()) "On" else "Off" }) {
             setTouchControls(!touchControlsEnabled())
             menu.refresh()
@@ -1411,6 +1436,88 @@ class GameActivity : ComponentActivity() {
     }
 
     private fun perfPanelEnabled() = prefs().getBoolean(PREF_PERF_PANEL, false)
+
+    private fun autoOpt() = prefs().getBoolean(PREF_AUTO_OPT, true)
+
+    private fun availMb(): Long {
+        val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+        return android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem shr 20
+    }
+
+    /** 0 normal .. 6 apagado de emergencia (Android 10+); 0 si no se puede leer. */
+    private fun thermalStatus(): Int = try {
+        if (android.os.Build.VERSION.SDK_INT >= 29) (getSystemService(POWER_SERVICE) as android.os.PowerManager).currentThermalStatus else 0
+    } catch (_: Throwable) { 0 }
+
+    private fun batteryTempC(): Double = try {
+        val b = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        (b?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0
+    } catch (_: Throwable) { 0.0 }
+
+    /** Que se puede aflojar para este juego: un paso a la vez; null si ya no queda nada que bajar. */
+    private fun perfFix(): Pair<String, () -> Unit>? {
+        if (config.system == "ps2") {
+            val lvl = ps2Level()
+            if (lvl > 0) {
+                val name = listOf("Rendimiento", "Equilibrado", "Calidad")[lvl - 1]
+                return ("bajar Optimize a $name y reiniciar") to { prefs().edit().putInt(PREF_PS2_OPT, lvl - 1).commit(); restartGame() }
+            }
+            val res = prefs().getInt(PREF_RESOLUTION, 0)
+            if (res > 0) return "bajar la resolucion y reiniciar" to { prefs().edit().putInt(PREF_RESOLUTION, res - 1).commit(); restartGame() }
+            return null
+        }
+        if (!liteMode() && config.system in listOf("psp", "wii", "gamecube", "gc", "3ds", "nds", "n64")) {
+            return "activar el modo ligero y reiniciar" to { setLite(true); restartGame() }
+        }
+        return null
+    }
+
+    /** Aviso por bajon sostenido: dice la causa y, si hay algo que aflojar, un toque lo aplica. */
+    private fun showPerfPill(v: PerfWatch.Verdict) {
+        if (perfPillCount >= 3) return
+        perfPillCount++
+        val fix = perfFix()
+        val d = resources.displayMetrics.density
+        val pill = TextView(this).apply {
+            text = String.format(java.util.Locale.US, "Va a %.0f FPS: %s.", v.fps, v.cause) + (fix?.let { " Toca aqui para " + it.first + "." } ?: "")
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (10 * d).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 40 * d
+                setColor(0xE6202026.toInt())
+                setStroke((1 * d).toInt().coerceAtLeast(1), 0x55FFFFFF)
+            }
+            if (fix != null) setOnClickListener {
+                perfWatch?.log("ACCION aplicada: " + fix.first)
+                runCatching { container.removeView(this) }
+                fix.second()
+            }
+        }
+        container.addView(pill, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ).apply { topMargin = (18 * d).toInt() })
+        pill.postDelayed({ runCatching { container.removeView(pill) } }, 10_000)
+    }
+
+    private fun showPerfLog() {
+        val w = perfWatch ?: PerfWatch(this, config.system)
+        val text = w.text(40)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Registro de rendimiento")
+            .setMessage(text)
+            .setPositiveButton("Compartir") { _, _ ->
+                val full = w.text(600)
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Registro de rendimiento")
+                    putExtra(Intent.EXTRA_TEXT, full)
+                }, "Compartir registro"))
+            }
+            .setNeutralButton("Borrar") { _, _ -> w.clear(); toast("Registro borrado") }
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
 
     /** Porcentaje de bateria (-1 si no se puede leer) y si esta cargando. */
     private fun batteryInfo(): Pair<Int, Boolean> {
@@ -2612,10 +2719,49 @@ class GameActivity : ComponentActivity() {
         if (landscape) dialog?.window?.setLayout((resources.displayMetrics.widthPixels * 0.94f).toInt(), -2)
     }
 
+    /**
+     * 3DS (Azahar): el nucleo tiene hilos propios y cierra el juego si se serializa con la emulacion pausada y desde
+     * el hilo principal. Aqui se reanuda el juego y se guarda/carga en el hilo de emulacion, entre dos cuadros.
+     */
+    private fun stateOn3ds(view: GLRetroView, slot: Int, save: Boolean) {
+        closeMenu()
+        toast(if (save) "Guardando estado..." else "Cargando estado...")
+        val what = if (save) "guardar" else "cargar"
+        lifecycleScope.launch {
+            delay(500)
+            perfWatch?.log("estado 3DS: empieza a $what (ranura $slot)")
+            val t0 = System.currentTimeMillis()
+            val msg = withContext(Dispatchers.Default) {
+                try {
+                    if (save) {
+                        val bytes = view.serializeState(true)
+                        when {
+                            bytes.isEmpty() -> "Este juego no permite guardar estado. Usa el guardado normal del juego."
+                            !saves.writeState(slot, bytes) -> "No se pudo escribir el estado"
+                            else -> "Estado guardado (" + (bytes.size shr 20) + " MB)"
+                        }
+                    } else {
+                        val data = saves.readState(slot)
+                        when {
+                            data == null -> "No hay estado guardado en esa ranura"
+                            view.unserializeState(data, true) -> "Estado cargado"
+                            else -> "No se pudo cargar el estado"
+                        }
+                    }
+                } catch (t: Throwable) {
+                    "No se pudo $what el estado (" + (t.message ?: t.javaClass.simpleName) + ")"
+                }
+            }
+            perfWatch?.log("estado 3DS: $msg en " + (System.currentTimeMillis() - t0) + " ms")
+            toast(msg)
+        }
+    }
+
     // While the menu is open the GL thread is paused, so states are read and
     // written directly rather than queued onto the emulation thread.
     private fun saveState(slot: Int = 1) {
         val view = retroView ?: return
+        if (config.system == "3ds") { stateOn3ds(view, slot, true); return }
         val ok = runCatching { saves.writeState(slot, view.serializeState(false)) }.getOrDefault(false)
         toast(if (ok) "State saved" else "Couldn't save state")
         closeMenu()
@@ -2623,6 +2769,7 @@ class GameActivity : ComponentActivity() {
 
     private fun loadState(slot: Int = 1) {
         val view = retroView ?: return
+        if (config.system == "3ds") { stateOn3ds(view, slot, false); return }
         val data = saves.readState(slot)
         val ok = data != null && runCatching { view.unserializeState(data, false) }.getOrDefault(false)
         toast(if (ok) "State loaded" else "Couldn't load state")

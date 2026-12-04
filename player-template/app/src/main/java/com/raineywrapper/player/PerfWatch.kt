@@ -1,0 +1,130 @@
+package com.raineywrapper.player
+
+import android.content.Context
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Rastrea el rendimiento del juego una vez por segundo y lo anota en un registro (perf-log.txt, dentro de la app).
+ * Detecta caidas sostenidas de FPS y dice la causa probable (calor, poca RAM o el propio juego).
+ * No toca el juego: solo mira y avisa; quien lo usa decide que hacer.
+ */
+class PerfWatch(ctx: Context, private val system: String) {
+    class Verdict(val fps: Float, val ref: Float, val cause: String)
+
+    private val file = File(ctx.filesDir, "perf-log.txt")
+    private val clock = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    private var seconds = 0
+    private var sumFps = 0.0
+    private var minFps = Float.MAX_VALUE
+    private var lowSeconds = 0
+    private var lowStreak = 0
+    private var longestLow = 0
+    private var maxThermal = 0
+    private var winSum = 0f
+    private var winMin = Float.MAX_VALUE
+    private var winN = 0
+    private val warm = ArrayList<Float>()
+    private var ref = 60f
+    private var refSet = false
+    private var lastVerdictAt = -999
+    private var verdicts = 0
+
+    /** Una linea suelta en el registro (con hora). */
+    @Synchronized
+    fun log(text: String) {
+        try {
+            if (file.length() > MAX_BYTES) {
+                val keep = file.readText().takeLast(MAX_BYTES / 2)
+                file.writeText(keep.substringAfter('\n', keep))
+            }
+            file.appendText(clock.format(Date()) + "  " + text + "\n")
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun header(extra: String) {
+        val soc = if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else "-"
+        log("==== sesion: " + system + " | " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " | chip " + soc +
+            " | Android " + android.os.Build.VERSION.RELEASE + " | " + extra)
+    }
+
+    /** Llamar cada segundo con el juego corriendo (y sin el menu abierto). Devuelve un aviso si va lento un buen rato. */
+    fun sample(fps: Float, availMb: Long, thermal: Int, tempC: Double): Verdict? {
+        if (fps < 1f) return null // cargando o en pausa
+        seconds++
+        sumFps += fps
+        if (fps < minFps) minFps = fps
+        if (thermal > maxThermal) maxThermal = thermal
+
+        winSum += fps
+        winN++
+        if (fps < winMin) winMin = fps
+        if (winN >= 10) {
+            log(String.format(Locale.US, "FPS %.0f (min %.0f) | termico %d | bateria %.1f C | RAM libre %d MB", winSum / winN, winMin, thermal, tempC, availMb))
+            winSum = 0f; winN = 0; winMin = Float.MAX_VALUE
+        }
+
+        // Los primeros 30 s se ignoran (compilacion de shaders, carga); con ellos se decide si el juego va a 30 o a 60.
+        if (seconds <= WARMUP) {
+            if (seconds > WARMUP - 15) warm.add(fps)
+            return null
+        }
+        if (!refSet) {
+            refSet = true
+            val med = warm.sorted().getOrNull(warm.size / 2) ?: 60f
+            ref = if (med in 24f..35f) 30f else 60f
+            log("referencia de velocidad: " + ref.toInt() + " FPS")
+        }
+        if (fps < ref * 0.8f) {
+            lowSeconds++
+            lowStreak++
+            if (lowStreak > longestLow) longestLow = lowStreak
+        } else {
+            lowStreak = 0
+        }
+        if (lowStreak >= SUSTAINED && seconds - lastVerdictAt >= COOLDOWN && verdicts < 3) {
+            lastVerdictAt = seconds
+            verdicts++
+            lowStreak = 0
+            val cause = when {
+                thermal >= 3 -> "el equipo esta muy caliente y se frena"
+                thermal == 2 || tempC >= 42.0 -> "el equipo esta caliente"
+                availMb in 1..399 -> "queda poca RAM libre"
+                else -> "el juego pide mas de lo que da el equipo"
+            }
+            log(String.format(Locale.US, "BAJON sostenido: %.0f FPS (referencia %.0f) | causa probable: %s", fps, ref, cause))
+            return Verdict(fps, ref, cause)
+        }
+        return null
+    }
+
+    /** Resumen de lo que va de la sesion (al pausar o salir). */
+    fun summary() {
+        if (seconds < 5) return
+        log(String.format(
+            Locale.US, "RESUMEN: %d s jugados | FPS promedio %.1f | minimo %.0f | %d %% del tiempo por debajo del 80 %% | bajon mas largo %d s | termico maximo %d",
+            seconds, sumFps / seconds, minFps, lowSeconds * 100 / seconds, longestLow, maxThermal,
+        ))
+    }
+
+    fun text(lines: Int): String = try {
+        if (!file.exists()) "Todavia no hay registro. Juga un rato y vuelve a mirar." else file.readLines().takeLast(lines).joinToString("\n")
+    } catch (_: Throwable) {
+        "No se pudo leer el registro."
+    }
+
+    fun clear() {
+        try { file.delete() } catch (_: Throwable) { }
+    }
+
+    companion object {
+        private const val MAX_BYTES = 120_000
+        private const val WARMUP = 30
+        private const val SUSTAINED = 15
+        private const val COOLDOWN = 180
+    }
+}

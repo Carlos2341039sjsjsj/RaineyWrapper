@@ -11,6 +11,9 @@ object CrashLogger {
         val old = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {
+                java.io.File(app.filesDir, "perf-log.txt").appendText("CRASH: " + Log.getStackTraceString(e).take(1500) + "\n")
+            } catch (_: Throwable) {}
+            try {
                 val v = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, "rainey-crash-" + app.packageName + ".txt")
                     put(MediaStore.Downloads.MIME_TYPE, "text/plain")
