@@ -809,15 +809,16 @@ class GameActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             ).apply { topMargin = top })
         }
-        if (isDualScreen()) {
-            // Boton ⇄ a la derecha del menu: cambia entre la pantalla de arriba y la de abajo. Mantenerlo apretado vuelve a "arriba + mini abajo".
+        if (config.system == "3ds") {
+            // Boton CAM a la derecha del menu: cambia la camara (primera / tercera persona en Mario Kart 7).
             val shortSide = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels).toFloat()
             val size = (shortSide * 0.086f).toInt()
             swapBtn = TextView(this).apply {
-                text = "⇄"
+                text = "CAM"
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                textSize = 20f
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
                 background = android.graphics.drawable.GradientDrawable().apply {
                     cornerRadius = size / 2f
                     setColor(0x33000000)
@@ -825,14 +826,9 @@ class GameActivity : ComponentActivity() {
                 }
                 visibility = View.GONE
                 setOnClickListener {
-                    swapScreens(view)
-                    toast(if (dsOne() == 1) "Pantalla de arriba" else "Pantalla de abajo")
-                }
-                setOnLongClickListener {
-                    prefs().edit().putInt(PREF_DS_ONE, 3).commit()
-                    toast("Arriba + mini abajo")
-                    restartGame()
-                    true
+                    // Un toque a "cruz arriba", a proposito: en Mario Kart 7 cambia entre primera y tercera persona.
+                    view.sendKeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_UP, 0)
+                    postDelayed({ view.sendKeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_UP, 0) }, 90)
                 }
             }
             container.addView(swapBtn, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
