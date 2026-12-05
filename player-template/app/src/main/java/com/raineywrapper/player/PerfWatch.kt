@@ -80,6 +80,9 @@ class PerfWatch(ctx: Context, private val system: String) {
             log("referencia de velocidad: " + ref.toInt() + " FPS")
         }
         if (fps < ref * 0.8f) {
+            if (lowSeconds < 400) {
+                log(String.format(Locale.US, "  lento: %.0f FPS | termico %d | bateria %.1f C | RAM libre %d MB", fps, thermal, tempC, availMb))
+            }
             lowSeconds++
             lowStreak++
             if (lowStreak > longestLow) longestLow = lowStreak

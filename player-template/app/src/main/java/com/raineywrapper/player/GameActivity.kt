@@ -831,7 +831,14 @@ class GameActivity : ComponentActivity() {
                 var temp = "--"
                 if (perfWatch == null) {
                     perfWatch = PerfWatch(this@GameActivity, config.system).also {
-                        it.header("ps2 optimize=" + ps2Level() + " resolucion=" + prefs().getInt(PREF_RESOLUTION, 0) + " ligero=" + liteMode())
+                        it.header(
+                            when (config.system) {
+                                "ps2" -> "ps2 optimize=" + ps2Level() + " resolucion=" + prefs().getInt(PREF_RESOLUTION, 0)
+                                "3ds" -> "3ds api=" + azaharApi() + " res=" + azaharRes() + " filtro=" + azaharTex() +
+                                    " reloj=" + azaharClock() + " rendimiento_alto=" + prefs().getBoolean(PREF_3DS_PERF, false)
+                                else -> "resolucion=" + prefs().getInt(PREF_RESOLUTION, 0)
+                            } + " ligero=" + liteMode() + " auto=" + autoOpt(),
+                        )
                     }
                 }
                 while (true) {
@@ -1467,6 +1474,15 @@ class GameActivity : ComponentActivity() {
             if (res > 0) return "bajar la resolucion y reiniciar" to { prefs().edit().putInt(PREF_RESOLUTION, res - 1).commit(); restartGame() }
             return null
         }
+        if (config.system == "3ds") {
+            val perfOn = prefs().getBoolean(PREF_3DS_PERF, false)
+            if (!perfOn && azaharTex() != 0) {
+                return "quitar el filtro de texturas y reiniciar" to { prefs().edit().putInt(PREF_3DS_TEX, 0).commit(); restartGame() }
+            }
+            if (!perfOn) {
+                return "activar el rendimiento alto (shaders rapidos) y reiniciar" to { prefs().edit().putBoolean(PREF_3DS_PERF, true).commit(); restartGame() }
+            }
+        }
         if (!liteMode() && config.system in listOf("psp", "wii", "gamecube", "gc", "3ds", "nds", "n64")) {
             return "activar el modo ligero y reiniciar" to { setLite(true); restartGame() }
         }
@@ -2037,7 +2053,7 @@ class GameActivity : ComponentActivity() {
         )
         if (dsOne() in 1..2) v += Variable("citra_swap_screen", if (dsOne() == 1) "Top Screen" else "Bottom Screen")
         v += Variable("citra_use_disk_shader_cache", "enabled")
-        if (!litePlusWeak()) azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
+        if (!litePlusWeak() && !prefs().getBoolean(PREF_3DS_PERF, false)) azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
         v += Variable("citra_audio_emulation", "hle")
         val perf = prefs().getBoolean(PREF_3DS_PERF, false)
         v += Variable("citra_resolution_factor", azaharResLabel())
@@ -2046,6 +2062,8 @@ class GameActivity : ComponentActivity() {
             v += Variable("citra_use_cpu_jit", "enabled")
             v += Variable("citra_use_shader_jit", "enabled")
             v += Variable("citra_shaders_accurate_mul", "disabled")
+            v += Variable("citra_use_hw_shader", "enabled")
+            v += Variable("citra_texture_sampling", "Game Controlled")
         }
         return v.toTypedArray()
     }
