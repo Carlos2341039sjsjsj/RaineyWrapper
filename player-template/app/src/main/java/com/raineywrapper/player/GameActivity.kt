@@ -769,6 +769,10 @@ class GameActivity : ComponentActivity() {
 
         overlay = TouchOverlay(this, TouchOverlay.layoutFor(config.system, startedWiiController),
             onKey = { action, key ->
+                if (config.system == "3ds" && action == android.view.KeyEvent.ACTION_DOWN) {
+                    if (key == android.view.KeyEvent.KEYCODE_DPAD_UP) perfWatch?.mark("primera persona")
+                    if (key == android.view.KeyEvent.KEYCODE_DPAD_DOWN) perfWatch?.mark("tercera persona")
+                }
                 view.sendKeyEvent(action, key, 0)
                 if (config.system == "n64" && key == android.view.KeyEvent.KEYCODE_BUTTON_L2) {
                     view.sendKeyEvent(action, android.view.KeyEvent.KEYCODE_BUTTON_R2, 0)
@@ -1486,6 +1490,10 @@ class GameActivity : ComponentActivity() {
         if (!liteMode() && config.system in listOf("psp", "wii", "gamecube", "gc", "3ds", "nds", "n64")) {
             return "activar el modo ligero y reiniciar" to { setLite(true); restartGame() }
         }
+        if (config.system == "3ds" && azaharClock() in 0..1) {
+            return "bajar el reloj de la CPU emulada (mas FPS, el juego puede ir un poco mas lento por dentro) y reiniciar" to
+                { prefs().edit().putInt(PREF_3DS_CLOCK, 2).commit(); restartGame() }
+        }
         return null
     }
 
@@ -1524,7 +1532,7 @@ class GameActivity : ComponentActivity() {
             .setTitle("Registro de rendimiento")
             .setMessage(text)
             .setPositiveButton("Compartir") { _, _ ->
-                val full = w.text(600)
+                val full = w.text(2500)
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_SUBJECT, "Registro de rendimiento")

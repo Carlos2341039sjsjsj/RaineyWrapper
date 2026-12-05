@@ -32,6 +32,16 @@ class PerfWatch(ctx: Context, private val system: String) {
     private var refSet = false
     private var lastVerdictAt = -999
     private var verdicts = 0
+    private var tag = "inicio"
+    private val tagSum = LinkedHashMap<String, Double>()
+    private val tagN = LinkedHashMap<String, Int>()
+
+    /** Marca un cambio de escena/camara: desde aqui los FPS se promedian aparte. */
+    fun mark(newTag: String) {
+        if (newTag == tag) return
+        tag = newTag
+        log("== escena: " + newTag)
+    }
 
     /** Una linea suelta en el registro (con hora). */
     @Synchronized
@@ -79,9 +89,12 @@ class PerfWatch(ctx: Context, private val system: String) {
             ref = if (med in 24f..35f) 30f else 60f
             log("referencia de velocidad: " + ref.toInt() + " FPS")
         }
+        tagSum[tag] = (tagSum[tag] ?: 0.0) + fps
+        tagN[tag] = (tagN[tag] ?: 0) + 1
+        if (fps < 15f) log(String.format(Locale.US, "  TIRON: %.0f FPS | escena %s", fps, tag))
         if (fps < ref * 0.8f) {
-            if (lowSeconds < 400) {
-                log(String.format(Locale.US, "  lento: %.0f FPS | termico %d | bateria %.1f C | RAM libre %d MB", fps, thermal, tempC, availMb))
+            if (lowSeconds < 1500 && fps < ref * 0.7f) {
+                log(String.format(Locale.US, "  lento: %.0f FPS | %s | termico %d | bateria %.1f C | RAM libre %d MB", fps, tag, thermal, tempC, availMb))
             }
             lowSeconds++
             lowStreak++
@@ -112,6 +125,9 @@ class PerfWatch(ctx: Context, private val system: String) {
             Locale.US, "RESUMEN: %d s jugados | FPS promedio %.1f | minimo %.0f | %d %% del tiempo por debajo del 80 %% | bajon mas largo %d s | termico maximo %d",
             seconds, sumFps / seconds, minFps, lowSeconds * 100 / seconds, longestLow, maxThermal,
         ))
+        for ((k, n) in tagN) {
+            if (n >= 3) log(String.format(Locale.US, "  escena %s: %.1f FPS promedio en %d s", k, (tagSum[k] ?: 0.0) / n, n))
+        }
     }
 
     fun text(lines: Int): String = try {
@@ -125,7 +141,7 @@ class PerfWatch(ctx: Context, private val system: String) {
     }
 
     companion object {
-        private const val MAX_BYTES = 120_000
+        private const val MAX_BYTES = 300_000
         private const val WARMUP = 30
         private const val SUSTAINED = 15
         private const val COOLDOWN = 180
