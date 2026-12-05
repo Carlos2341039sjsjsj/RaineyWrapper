@@ -496,7 +496,7 @@ class GameActivity : ComponentActivity() {
             return when {
                 listOf("screen filter", "resolution", "resolución", "límite", "resolucion", "pantalla ds", "pantallas ds", "tamano", "mini pantalla",
                     "invertir", "renderer", "texturas", "psp graphics").any { l.startsWith(it) } -> 0
-                listOf("modo ", "ligero", "rendimiento", "ds rendimiento", "3ds rendimiento", "3ds reloj", "reloj cpu", "optimize",
+                listOf("modo ", "ligero", "rendimiento", "ds rendimiento", "3ds rendimiento", "3ds reloj", "3ds modelo", "reloj cpu", "optimize",
                     "n64", "psp salto", "psp backend", "fps", "panel de", "auto-optimizar", "registro de rendimiento").any { l.startsWith(it) } -> 1
                 listOf("touch controls", "controllers", "wii controller", "estilo de controles").any { l.startsWith(it) } -> 2
                 else -> 3
@@ -841,7 +841,7 @@ class GameActivity : ComponentActivity() {
                                 "3ds" -> "3ds api=" + azaharApi() + " res=" + azaharRes() + " filtro=" + azaharTex() +
                                     " reloj=" + azaharClock() + " rendimiento_alto=" + prefs().getBoolean(PREF_3DS_PERF, false)
                                 else -> "resolucion=" + prefs().getInt(PREF_RESOLUTION, 0)
-                            } + " ligero=" + liteMode() + " auto=" + autoOpt(),
+                            } + " ligero=" + liteMode() + " auto=" + autoOpt() + " sostenido=" + sustained() + (if (config.system == "3ds") " modelo_original=" + azaharOld() else ""),
                         )
                     }
                 }
@@ -860,6 +860,7 @@ class GameActivity : ComponentActivity() {
                         if (tick % 20 == 5) batteryNotice()
                         if (!menu.isOpen) {
                             val fpsNow = view.getFps().toFloat()
+                            reportHint(fpsNow)
                             val verdict = withContext(Dispatchers.IO) { perfWatch?.sample(fpsNow, availMb(), thermalStatus(), batteryTempC()) }
                             if (verdict != null && autoOpt()) showPerfPill(verdict)
                         }
@@ -1171,6 +1172,10 @@ class GameActivity : ComponentActivity() {
             "3DS texturas: " + listOf("normal", "ScaleForce (suave)", "xBRZ (pesado)", "Bicubic")[azaharTex()]
         }) {
             prefs().edit().putInt(PREF_3DS_TEX, (azaharTex() + 1) % 4).commit()
+            restartGame()
+        }.takeIf { config.system == "3ds" },
+        GameMenu.Item({ "3DS modelo: " + (if (azaharOld()) "Original (prueba)" else "New 3DS (normal)") }) {
+            prefs().edit().putBoolean("azahar_old3ds", !azaharOld()).commit()
             restartGame()
         }.takeIf { config.system == "3ds" },
         GameMenu.Item({ "3DS reloj CPU: " + listOf("100% (normal)", "80%", "70%", "60%")[azaharClock()] }) {
@@ -1490,10 +1495,6 @@ class GameActivity : ComponentActivity() {
         if (!liteMode() && config.system in listOf("psp", "wii", "gamecube", "gc", "3ds", "nds", "n64")) {
             return "activar el modo ligero y reiniciar" to { setLite(true); restartGame() }
         }
-        if (config.system == "3ds" && azaharClock() in 0..1) {
-            return "bajar el reloj de la CPU emulada (mas FPS, el juego puede ir un poco mas lento por dentro) y reiniciar" to
-                { prefs().edit().putInt(PREF_3DS_CLOCK, 2).commit(); restartGame() }
-        }
         return null
     }
 
@@ -1659,7 +1660,7 @@ class GameActivity : ComponentActivity() {
         applySustained()
     }
 
-    private fun sustained() = prefs().getBoolean(PREF_SUSTAINED, false)
+    private fun sustained() = prefs().getBoolean(PREF_SUSTAINED, this::config.isInitialized && config.system == "3ds")
 
     /** Modo de rendimiento sostenido de Android (evita que el celular se frene al calentarse). */
     private fun applySustained() {
@@ -2043,6 +2044,42 @@ class GameActivity : ComponentActivity() {
 
     private fun azaharClock() = prefs().getInt(PREF_3DS_CLOCK, 0).coerceIn(0, 3)
 
+    private fun azaharOld() = prefs().getBoolean("azahar_old3ds", false)
+
+    private var hintSession: android.os.PerformanceHintManager.Session? = null
+    private var hintTried = false
+
+    /** Android 12+: avisa al sistema que el juego va por debajo de 60 FPS para que suba la CPU (ADPF). */
+    private fun startHint() {
+        val mgr = getSystemService(android.os.PerformanceHintManager::class.java)
+        if (mgr == null) {
+            perfWatch?.log("pista de rendimiento (ADPF): no disponible")
+            return
+        }
+        val tids = java.io.File("/proc/self/task").listFiles()
+            ?.filter { t -> try { java.io.File(t, "comm").readText().trim().startsWith("GLThread") } catch (_: Throwable) { false } }
+            ?.mapNotNull { it.name.toIntOrNull() }?.toIntArray()
+        if (tids == null || tids.isEmpty()) {
+            perfWatch?.log("pista de rendimiento (ADPF): no encontre el hilo del juego")
+            return
+        }
+        hintSession = mgr.createHintSession(tids, 16_666_666L)
+        perfWatch?.log("pista de rendimiento (ADPF): " + (if (hintSession != null) "activa en " + tids.size + " hilo(s)" else "el sistema la rechazo"))
+    }
+
+    private fun reportHint(fps: Float) {
+        if (android.os.Build.VERSION.SDK_INT < 31 || fps < 1f) return
+        try {
+            if (hintSession == null && !hintTried) {
+                hintTried = true
+                startHint()
+            }
+            hintSession?.reportActualWorkDuration((1_000_000_000.0 / fps).toLong())
+        } catch (_: Throwable) {
+            hintSession = null
+        }
+    }
+
     /** null = el valor normal del nucleo (100%). */
     private fun azaharClockValue(): String? =
         if (azaharClock() <= 1 && litePlusVeryWeak()) "70%" else listOf(null, "80%", "70%", "60%")[azaharClock()]
@@ -2063,6 +2100,7 @@ class GameActivity : ComponentActivity() {
         v += Variable("citra_use_disk_shader_cache", "enabled")
         if (!litePlusWeak() && !prefs().getBoolean(PREF_3DS_PERF, false)) azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
         v += Variable("citra_audio_emulation", "hle")
+        if (azaharOld()) v += Variable("citra_is_new_3ds", "Original 3DS")
         val perf = prefs().getBoolean(PREF_3DS_PERF, false)
         v += Variable("citra_resolution_factor", azaharResLabel())
         azaharClockValue()?.let { v += Variable("citra_cpu_clock_percentage", it) }

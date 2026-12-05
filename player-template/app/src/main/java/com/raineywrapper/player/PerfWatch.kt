@@ -109,7 +109,7 @@ class PerfWatch(ctx: Context, private val system: String) {
             val cause = when {
                 thermal >= 3 -> "el equipo esta muy caliente y se frena"
                 thermal == 2 || tempC >= 42.0 -> "el equipo esta caliente"
-                availMb in 1..399 -> "queda poca RAM libre"
+                availMb in 1..249 -> "queda poca RAM libre"
                 else -> "el juego pide mas de lo que da el equipo"
             }
             log(String.format(Locale.US, "BAJON sostenido: %.0f FPS (referencia %.0f) | causa probable: %s", fps, ref, cause))
