@@ -781,6 +781,7 @@ class GameActivity : ComponentActivity() {
             onMenu = { openMenu() },
         ).also {
             it.visibility = if (touchControlsEnabled()) View.VISIBLE else View.GONE
+            if (config.system == "3ds") it.setStickUpPulse(true)
             it.onPickImage = { key ->
                 skinKey = key
                 pickSkin.launch(arrayOf("image/*"))
@@ -1016,8 +1017,8 @@ class GameActivity : ComponentActivity() {
             closeMenu()
             overlay?.beginEdit()
         },
-        GameMenu.Item({ "Save state" }, { gameRunning }) { saveState() },
-        GameMenu.Item({ "Load state" }, { gameRunning && saves.hasState() }) { loadState() },
+        GameMenu.Item({ "Save state" }, { gameRunning && config.system != "3ds" }) { saveState() },
+        GameMenu.Item({ "Load state" }, { gameRunning && saves.hasState() && config.system != "3ds" }) { loadState() },
         GameMenu.Item({ "Partidas guardadas (ranuras y copia)" }, { gameRunning }) { showSlots() },
         GameMenu.Item({ "Pantalla de inicio: " + (if (launcherEnabled()) "si" else "no") }) {
             prefs().edit().putBoolean(PREF_LAUNCHER, !launcherEnabled()).commit()
@@ -2723,6 +2724,12 @@ class GameActivity : ComponentActivity() {
      * 3DS (Azahar): el nucleo tiene hilos propios y cierra el juego si se serializa con la emulacion pausada y desde
      * el hilo principal. Aqui se reanuda el juego y se guarda/carga en el hilo de emulacion, entre dos cuadros.
      */
+    private fun state3dsBlocked() {
+        perfWatch?.log("estado 3DS: bloqueado (el nucleo cierra el juego al serializar)")
+        toast("En 3DS el estado rapido no esta disponible (cierra el juego). Usa el guardado normal del propio juego.")
+    }
+
+    @Suppress("unused")
     private fun stateOn3ds(view: GLRetroView, slot: Int, save: Boolean) {
         closeMenu()
         toast(if (save) "Guardando estado..." else "Cargando estado...")
@@ -2761,7 +2768,7 @@ class GameActivity : ComponentActivity() {
     // written directly rather than queued onto the emulation thread.
     private fun saveState(slot: Int = 1) {
         val view = retroView ?: return
-        if (config.system == "3ds") { stateOn3ds(view, slot, true); return }
+        if (config.system == "3ds") { state3dsBlocked(); return }
         val ok = runCatching { saves.writeState(slot, view.serializeState(false)) }.getOrDefault(false)
         toast(if (ok) "State saved" else "Couldn't save state")
         closeMenu()
@@ -2769,7 +2776,7 @@ class GameActivity : ComponentActivity() {
 
     private fun loadState(slot: Int = 1) {
         val view = retroView ?: return
-        if (config.system == "3ds") { stateOn3ds(view, slot, false); return }
+        if (config.system == "3ds") { state3dsBlocked(); return }
         val data = saves.readState(slot)
         val ok = data != null && runCatching { view.unserializeState(data, false) }.getOrDefault(false)
         toast(if (ok) "State loaded" else "Couldn't load state")

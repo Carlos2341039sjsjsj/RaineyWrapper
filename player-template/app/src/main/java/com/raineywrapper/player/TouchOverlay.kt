@@ -1250,8 +1250,25 @@ class TouchOverlay(
     private var stickDpad = layoutPrefs.getBoolean("o:dpad", true)
     private var deadzone = layoutPrefs.getFloat("o:dead", 0.5f)
 
+    private var stickUpPulse = false
+    private var upLatched = false
+
+    /** 3DS: el stick (que ya mueve el Circle Pad) solo manda "cruz arriba", un toque cada vez que se empuja hacia arriba. */
+    fun setStickUpPulse(on: Boolean) { stickUpPulse = on }
+
     private fun stickToDpad(x: Float, y: Float) {
         val t = deadzone
+        if (stickUpPulse) {
+            val up = y < -t && kotlin.math.abs(x) < -y
+            if (up && !upLatched) {
+                upLatched = true
+                onKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP)
+                postDelayed({ onKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP) }, 90)
+            } else if (!up) {
+                upLatched = false
+            }
+            return
+        }
         val keys = mutableSetOf<Int>()
         if (x < -t) keys += KeyEvent.KEYCODE_DPAD_LEFT
         if (x > t) keys += KeyEvent.KEYCODE_DPAD_RIGHT
