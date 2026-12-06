@@ -85,6 +85,11 @@ class PerfWatch(ctx: Context, private val system: String) {
             cpuPct = best
             if (best >= 0) { cpuSum += best; cpuN++ }
         } catch (_: Throwable) {
+            // El hilo del juego se vuelve a crear al reanudar: buscar los hilos de nuevo en el proximo segundo.
+            glTids = emptyList()
+            lastTicks.clear()
+            lastAt = 0L
+            lastProc = -1L
             cpuPct = -1
         }
     }

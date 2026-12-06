@@ -134,6 +134,7 @@ class GameActivity : ComponentActivity() {
     private var currentRom: File? = null
     private var startedPspBackend = 0
     private var startedWiiController = WiiController.NUNCHUK
+    private var startedAzaharApi = 0
 
     /** Physical Start/Select currently held, for the Start+Select menu shortcut. */
     private val heldCombo = mutableSetOf<Int>()
@@ -710,6 +711,7 @@ class GameActivity : ComponentActivity() {
         startedPspFs = pspFsLevel()
         startedN64 = n64Level()
         startedPspBackend = pspBackend()
+        startedAzaharApi = azaharApi()
             startedWiiController = wiiController()
             variables = coreVariables(config.system) +
                 listOfNotNull(InternalResolution.levels(config.system).getOrNull(startedResolution)?.variable) + (if (config.system == "psp") PpssppMultiplayer.levels().getOrNull(startedMultiplayer)?.variables.orEmpty() else emptyList()) + (if (config.system == "psp") PpssppGraphics.levels().getOrNull(startedPspGfx)?.variables.orEmpty() else emptyList()) + (if (config.system == "n64") N64Options.levels().getOrNull(startedN64)?.variables.orEmpty() else emptyList()) + (if (config.system == "psp") PspFrameskip.levels().getOrNull(startedPspFs)?.variables.orEmpty() else emptyList()) + (if (config.system in listOf("wii", "gamecube", "gc")) dolphinClockVars() else emptyList()) + modTextureVariables() + pspBackendVariables() + (if (config.system == "psp" && prefs().getBoolean(PREF_PSP_CHEATS, false)) listOf(Variable("ppsspp_cheats", "enabled")) else emptyList()) + (if (config.system in listOf("wii", "gamecube", "gc")) DolphinOptimize.levels().getOrNull(startedDolphin)?.variables.orEmpty() else emptyList())
@@ -1155,7 +1157,7 @@ class GameActivity : ComponentActivity() {
         GameMenu.Item({ "3DS renderer: " + azaharApiLabel() }) {
             prefs().edit().putInt(PREF_3DS_API, (azaharApi() + 1) % 4).apply()
             menu.refresh()
-            Toast.makeText(this, "Reinicia el juego para aplicar el renderizador", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Renderizador cambiado. Toca 'Restart game' para aplicarlo", Toast.LENGTH_LONG).show()
         }.takeIf { config.system == "3ds" },
         GameMenu.Item({ "Invertir imagen: " + (if (prefs().getBoolean(PREF_3DS_FLIP, false)) "si" else "no") }) {
             prefs().edit().putBoolean(PREF_3DS_FLIP, !prefs().getBoolean(PREF_3DS_FLIP, false)).commit()
@@ -1228,6 +1230,7 @@ class GameActivity : ComponentActivity() {
                 pspFsLevel() != startedPspFs -> "Restart game to apply frameskip"
                 n64Level() != startedN64 -> "Restart game to apply N64 optimizacion"
                 pspBackend() != startedPspBackend -> "Restart game to apply backend"
+                config.system == "3ds" && azaharApi() != startedAzaharApi -> "Restart game to apply renderer"
                 wiiController() != startedWiiController -> "Restart game to apply controller"
                 else -> "Restart game"
             } }, { gameRunning }) { restartGame() },
@@ -2116,13 +2119,18 @@ class GameActivity : ComponentActivity() {
 
     /** Con un renderizador distinto de Auto: si la app muere antes de 15 s, el proximo arranque vuelve a Auto. */
     private fun markAzaharTrial() {
+        if (config.system == "3ds") PerfWatch(this, config.system).log("arranque 3DS: renderizador pedido = " + azaharApiLabel())
         if (config.system != "3ds" || azaharApi() == 0) return
         prefs().edit().putBoolean(PREF_3DS_TRIAL, true).commit()
-        container.postDelayed({ prefs().edit().putBoolean(PREF_3DS_TRIAL, false).apply() }, 15_000L)
+        container.postDelayed({
+            prefs().edit().putBoolean(PREF_3DS_TRIAL, false).apply()
+            perfWatch?.log("el renderizador " + azaharApiLabel() + " arranco bien (15 s sin cierres)")
+        }, 15_000L)
     }
 
     private fun revertFailedAzaharTrial() {
         if (!prefs().getBoolean(PREF_3DS_TRIAL, false)) return
+        PerfWatch(this, config.system).log("el renderizador " + azaharApiLabel() + " NO arranco (la app se cerro antes de 15 s): se vuelve a Auto")
         prefs().edit().putBoolean(PREF_3DS_TRIAL, false).putInt(PREF_3DS_API, 0).commit()
         Toast.makeText(this, "El renderizador elegido no arranco. Volvi a Auto.", Toast.LENGTH_LONG).show()
     }
