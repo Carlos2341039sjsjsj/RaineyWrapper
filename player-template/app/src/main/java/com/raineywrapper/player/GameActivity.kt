@@ -838,7 +838,7 @@ class GameActivity : ComponentActivity() {
                         it.header(
                             when (config.system) {
                                 "ps2" -> "ps2 optimize=" + ps2Level() + " resolucion=" + prefs().getInt(PREF_RESOLUTION, 0)
-                                "3ds" -> "3ds api=" + azaharApi() + " res=" + azaharRes() + " filtro=" + azaharTex() +
+                                "3ds" -> "3ds api=" + azaharApi() + " res=" + azaharRes() + " filtro=" + (if (!litePlusWeak() && !prefs().getBoolean(PREF_3DS_PERF, false)) (azaharTexLabel() ?: "ninguno") else "ninguno") +
                                     " reloj=" + azaharClock() + " rendimiento_alto=" + prefs().getBoolean(PREF_3DS_PERF, false)
                                 else -> "resolucion=" + prefs().getInt(PREF_RESOLUTION, 0)
                             } + " ligero=" + liteMode() + " auto=" + autoOpt() + " sostenido=" + sustained() + (if (config.system == "3ds") " modelo_original=" + azaharOld() else ""),
@@ -1212,8 +1212,8 @@ class GameActivity : ComponentActivity() {
         }.takeIf { config.system == "ps2" },
         GameMenu.Item({ "Wii controller: " + wiiController().label }) {
             val next = WiiController.entries[(wiiController().ordinal + 1) % WiiController.entries.size]
-            prefs().edit().putString(PREF_WII_CONTROLLER, next.name).apply()
-            menu.refresh()
+            prefs().edit().putString(PREF_WII_CONTROLLER, next.name).commit()
+            restartGame()
         }.takeIf { config.system == "wii" },
         GameMenu.Item({ "Estilo de controles: " + (overlay?.controlStyleName() ?: "") }) {
             overlay?.let { it.setStyle((it.controlStyle + 1) % TouchOverlay.STYLE_COUNT) }

@@ -211,19 +211,20 @@ class TouchOverlay(
             "wii" -> when (wiiController) {
                 WiiController.NUNCHUK -> Layout(
                     listOf(Face("C", X, 0f, -0.55f), Face("A", A, 0.55f, 0f), Face("B", B, 0f, 0.55f), Face("Z", Y, -0.55f, 0f)),
-                    listOf("1" to KeyEvent.KEYCODE_BUTTON_START, "SHAKE" to R2, "2" to KeyEvent.KEYCODE_BUTTON_SELECT),
+                    listOf("1" to KeyEvent.KEYCODE_BUTTON_START, "SHAKE" to R2, "2" to KeyEvent.KEYCODE_BUTTON_SELECT,
+                        "N.SHAKE" to L2, "HOME" to KeyEvent.KEYCODE_BUTTON_THUMBR),
                     selectLabel = "−", selectKey = L, startLabel = "+", startKey = R,
                     leftStick = true, rightStick = true, // Nunchuk stick; right stick aims the pointer
                 )
                 WiiController.CLASSIC -> Layout(
                     listOf(Face("X", X, 0f, -0.55f), Face("A", A, 0.55f, 0f), Face("B", B, 0f, 0.55f), Face("Y", Y, -0.55f, 0f)),
-                    listOf("L" to L2, "R" to R2, "ZL" to L, "ZR" to R),
+                    listOf("L" to L2, "R" to R2, "ZL" to L, "ZR" to R, "HOME" to KeyEvent.KEYCODE_BUTTON_THUMBR),
                     selectLabel = "−", startLabel = "+",
                     leftStick = true, rightStick = true,
                 )
                 WiiController.SIDEWAYS -> Layout(
                     listOf(Face("1", B, -0.45f, 0.25f), Face("2", A, 0.45f, -0.25f)),
-                    listOf("A" to X, "B" to Y, "SHAKE" to R2),
+                    listOf("A" to X, "B" to Y, "SHAKE" to R2, "HOME" to KeyEvent.KEYCODE_BUTTON_THUMBR),
                     selectLabel = "−", startLabel = "+",
                 )
             }
