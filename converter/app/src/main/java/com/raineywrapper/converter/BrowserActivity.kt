@@ -2,7 +2,19 @@ package com.raineywrapper.converter
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -18,11 +30,13 @@ import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Start screen: a file browser for picking a ROM. Also used, with [EXTRA_PICK_IMAGE],
@@ -36,6 +50,19 @@ class BrowserActivity : GamepadActivity() {
         const val RESULT_PATH = "path"
         private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
         private const val PREFS = "browser"
+        private const val PREF_BG_MODE = "bg_mode"
+        private const val PREF_BG_DIM = "bg_dim"
+        private const val BG_CUSTOM = 100
+        private val BG_DIM_ALPHA = intArrayOf(0, 90, 150, 200)
+        private val BG_DIM_NAMES = listOf("ninguna", "baja", "media", "alta")
+        private val BUILTIN_BG = listOf(
+            "Rojo noche" to intArrayOf(Color.rgb(78, 16, 28), Color.rgb(36, 11, 18), Color.rgb(10, 6, 8)),
+            "Azul profundo" to intArrayOf(Color.rgb(16, 46, 100), Color.rgb(10, 24, 56), Color.rgb(5, 8, 20)),
+            "Atardecer" to intArrayOf(Color.rgb(138, 44, 74), Color.rgb(74, 30, 92), Color.rgb(18, 14, 46)),
+            "Bosque" to intArrayOf(Color.rgb(22, 84, 62), Color.rgb(12, 46, 40), Color.rgb(5, 16, 16)),
+            "Violeta" to intArrayOf(Color.rgb(92, 38, 142), Color.rgb(46, 20, 88), Color.rgb(12, 8, 28)),
+            "Grafito" to intArrayOf(Color.rgb(58, 62, 72), Color.rgb(30, 32, 38), Color.rgb(10, 10, 12)),
+        )
     }
 
     private class Entry(val file: File, val label: String, val isDir: Boolean)
@@ -46,6 +73,106 @@ class BrowserActivity : GamepadActivity() {
     private lateinit var list: ListView
     private var current: File? = null
     private var keyChecked = false
+    private var translucentRows = false
+
+    private val bgPrefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
+
+    private val pickBg = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val path = result.data?.getStringExtra(RESULT_PATH)?.takeIf { it.isNotEmpty() } ?: return@registerForActivityResult
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) { saveCustomBackground(File(path)) }
+            if (ok) {
+                bgPrefs.edit().putInt(PREF_BG_MODE, BG_CUSTOM).apply()
+                applyBackground()
+            } else {
+                toast("No se pudo usar esa imagen como fondo")
+            }
+        }
+    }
+
+    private fun bgDim() = bgPrefs.getInt(PREF_BG_DIM, 2).coerceIn(0, 3)
+
+    /** Guarda una copia reducida (maximo 1600 px) para que el fondo no gaste memoria ni dependa del archivo original. */
+    private fun saveCustomBackground(src: File): Boolean {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(src.path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+            val limit = 1600
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= limit && bounds.outHeight / (sample * 2) >= limit) sample *= 2
+            val decoded = BitmapFactory.decodeFile(src.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return false
+            val big = maxOf(decoded.width, decoded.height)
+            val bmp = if (big > limit) {
+                val k = limit.toFloat() / big
+                Bitmap.createScaledBitmap(decoded, (decoded.width * k).toInt().coerceAtLeast(1), (decoded.height * k).toInt().coerceAtLeast(1), true)
+            } else decoded
+            FileOutputStream(File(filesDir, "fondo.jpg")).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+            true
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
+    private fun applyBackground() {
+        val mode = bgPrefs.getInt(PREF_BG_MODE, 1)
+        translucentRows = mode != 0
+        when {
+            mode == BG_CUSTOM -> {
+                root.setBackgroundColor(Color.rgb(22, 11, 13))
+                lifecycleScope.launch {
+                    val bmp = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(File(filesDir, "fondo.jpg").path) }.getOrNull() }
+                    if (bgPrefs.getInt(PREF_BG_MODE, 1) != BG_CUSTOM || bmp == null) return@launch
+                    root.background = LayerDrawable(arrayOf(CropDrawable(bmp), ColorDrawable(Color.argb(BG_DIM_ALPHA[bgDim()], 0, 0, 0))))
+                }
+            }
+            mode in 1..BUILTIN_BG.size ->
+                root.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, BUILTIN_BG[mode - 1].second)
+            else -> root.setBackgroundColor(Color.rgb(22, 11, 13))
+        }
+        if (::list.isInitialized) (list.adapter as? EntryAdapter)?.let {
+            it.translucent = translucentRows
+            it.notifyDataSetChanged()
+        }
+    }
+
+    private fun showBackgroundMenu() {
+        val mode = bgPrefs.getInt(PREF_BG_MODE, 1)
+        val names = mutableListOf((if (mode == 0) "● " else "") + "Sin fondo")
+        BUILTIN_BG.forEachIndexed { i, b -> names += (if (mode == i + 1) "● " else "") + b.first }
+        names += (if (mode == BG_CUSTOM) "● " else "") + "Mi imagen..."
+        if (mode == BG_CUSTOM) names += "Oscuridad de la imagen: " + BG_DIM_NAMES[bgDim()]
+        android.app.AlertDialog.Builder(this).setTitle("Fondo").setItems(names.toTypedArray()) { _, which ->
+            when {
+                which == 0 -> { bgPrefs.edit().putInt(PREF_BG_MODE, 0).apply(); applyBackground() }
+                which <= BUILTIN_BG.size -> { bgPrefs.edit().putInt(PREF_BG_MODE, which).apply(); applyBackground() }
+                which == BUILTIN_BG.size + 1 ->
+                    pickBg.launch(Intent(this, BrowserActivity::class.java).putExtra(EXTRA_PICK_IMAGE, true))
+                else -> { bgPrefs.edit().putInt(PREF_BG_DIM, (bgDim() + 1) % 4).apply(); applyBackground() }
+            }
+        }.show()
+    }
+
+    /** Dibuja la imagen llenando toda la vista, recortando lo que sobre (como un fondo de pantalla). */
+    private class CropDrawable(private val bmp: Bitmap) : Drawable() {
+        private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        override fun draw(canvas: Canvas) {
+            val w = bounds.width().toFloat()
+            val h = bounds.height().toFloat()
+            if (w <= 0f || h <= 0f) return
+            val k = maxOf(w / bmp.width, h / bmp.height)
+            canvas.save()
+            canvas.clipRect(bounds)
+            canvas.translate(bounds.left + (w - bmp.width * k) / 2f, bounds.top + (h - bmp.height * k) / 2f)
+            canvas.scale(k, k)
+            canvas.drawBitmap(bmp, 0f, 0f, paint)
+            canvas.restore()
+        }
+        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+        override fun setColorFilter(filter: ColorFilter?) { paint.colorFilter = filter }
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity() = PixelFormat.OPAQUE
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +182,7 @@ class BrowserActivity : GamepadActivity() {
             setBackgroundColor(Color.rgb(22, 11, 13))
         }
         setContentView(root)
+        applyBackground()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val parent = current?.parentFile
@@ -101,6 +229,9 @@ class BrowserActivity : GamepadActivity() {
         val roots = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for ((name, dir) in storageRoots()) {
             roots.addView(button(name, red = true) { show(dir) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { marginEnd = dp(8) })
+        }
+        if (!pickImage) {
+            roots.addView(button("Fondo", red = true) { showBackgroundMenu() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { marginEnd = dp(8) })
         }
         if (pickImage) {
             roots.addView(button("Sin imagen (usar el titulo)", red = true) {
@@ -180,7 +311,7 @@ class BrowserActivity : GamepadActivity() {
             entries += Entry(dir, if (pickImage) "(no hay imagenes aqui)" else "(no hay ROMs aqui)", true)
         }
 
-        list.adapter = EntryAdapter(this, entries)
+        list.adapter = EntryAdapter(this, entries).also { it.translucent = translucentRows }
         list.setSelection(0)
         list.requestFocus()
     }
@@ -197,6 +328,25 @@ class BrowserActivity : GamepadActivity() {
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private class EntryAdapter(context: Context, entries: List<Entry>) : ArrayAdapter<Entry>(context, 0, entries) {
+        var translucent = false
+
+        /** Fila con fondo oscuro translucido (si hay fondo) para que el texto se lea sobre cualquier imagen. */
+        private fun rowBackground(): Drawable {
+            val radius = context.dp(8).toFloat()
+            val selected = GradientDrawable().apply { setColor(Color.rgb(120, 24, 34)); cornerRadius = radius }
+            val normal = GradientDrawable().apply {
+                setColor(if (translucent) Color.argb(120, 0, 0, 0) else Color.TRANSPARENT)
+                cornerRadius = radius
+            }
+            val states = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_selected), selected)
+                addState(intArrayOf(android.R.attr.state_activated), selected)
+                addState(intArrayOf(android.R.attr.state_pressed), selected)
+                addState(intArrayOf(), normal)
+            }
+            return InsetDrawable(states, 0, context.dp(2), 0, context.dp(2))
+        }
+
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val view = (convertView as? TextView) ?: TextView(context).apply {
                 setTextColor(Color.WHITE)
@@ -214,6 +364,8 @@ class BrowserActivity : GamepadActivity() {
                 }
             }
             view.text = getItem(position)!!.label
+            view.background = rowBackground()
+            view.setPadding(context.dp(14), context.dp(12), context.dp(14), context.dp(12))
             return view
         }
     }
