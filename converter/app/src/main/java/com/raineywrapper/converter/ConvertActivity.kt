@@ -134,18 +134,46 @@ class ConvertActivity : GamepadActivity() {
         setStroke(dp(1), if (on) android.graphics.Color.rgb(126, 160, 255) else android.graphics.Color.argb(40, 255, 255, 255))
     }
 
+    /** Usa el mismo fondo que eligio la persona en el selector de juegos (si eligio "sin fondo" queda el degradado de siempre). */
+    private fun applyAppBackground(view: android.view.View) {
+        val prefs = getSharedPreferences(BrowserActivity.PREFS, MODE_PRIVATE)
+        val mode = prefs.getInt(BrowserActivity.PREF_BG_MODE, 1)
+        val builtin = BrowserActivity.BUILTIN_BG
+        when {
+            mode == BrowserActivity.BG_CUSTOM -> lifecycleScope.launch {
+                val bmp = withContext(Dispatchers.IO) {
+                    runCatching { android.graphics.BitmapFactory.decodeFile(File(filesDir, "fondo.jpg").path) }.getOrNull()
+                } ?: return@launch
+                val dim = BrowserActivity.BG_DIM_ALPHA[prefs.getInt(BrowserActivity.PREF_BG_DIM, 2).coerceIn(0, 3)]
+                view.background = android.graphics.drawable.LayerDrawable(
+                    arrayOf(
+                        BrowserActivity.CropDrawable(bmp),
+                        android.graphics.drawable.ColorDrawable(android.graphics.Color.argb(dim, 0, 0, 0)),
+                    ),
+                )
+            }
+            mode in 1..builtin.size ->
+                view.background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                    builtin[mode - 1].second,
+                )
+        }
+    }
+
     private fun buildForm() {
         form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(16), dp(24), dp(24))
         }
-        setContentView(ScrollView(this).apply {
+        val scroll = ScrollView(this)
+        setContentView(scroll.apply {
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(android.graphics.Color.rgb(43, 48, 82), android.graphics.Color.rgb(27, 28, 42), android.graphics.Color.rgb(18, 18, 24)),
             )
             addView(form)
         })
+        applyAppBackground(scroll)
 
         form.addView(label("Convertir juego", 22f))
         form.addView(label(romFile.absolutePath, 13f, Palette.SUBTLE).apply { setPadding(0, dp(2), 0, dp(14)) })

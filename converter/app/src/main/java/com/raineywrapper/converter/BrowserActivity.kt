@@ -49,13 +49,13 @@ class BrowserActivity : GamepadActivity() {
         const val EXTRA_START_DIR = "start_dir"
         const val RESULT_PATH = "path"
         private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
-        private const val PREFS = "browser"
-        private const val PREF_BG_MODE = "bg_mode"
-        private const val PREF_BG_DIM = "bg_dim"
-        private const val BG_CUSTOM = 100
-        private val BG_DIM_ALPHA = intArrayOf(0, 90, 150, 200)
+        const val PREFS = "browser"
+        const val PREF_BG_MODE = "bg_mode"
+        const val PREF_BG_DIM = "bg_dim"
+        const val BG_CUSTOM = 100
+        val BG_DIM_ALPHA = intArrayOf(0, 90, 150, 200)
         private val BG_DIM_NAMES = listOf("ninguna", "baja", "media", "alta")
-        private val BUILTIN_BG = listOf(
+        val BUILTIN_BG = listOf(
             "Rojo noche" to intArrayOf(Color.rgb(78, 16, 28), Color.rgb(36, 11, 18), Color.rgb(10, 6, 8)),
             "Azul profundo" to intArrayOf(Color.rgb(16, 46, 100), Color.rgb(10, 24, 56), Color.rgb(5, 8, 20)),
             "Atardecer" to intArrayOf(Color.rgb(138, 44, 74), Color.rgb(74, 30, 92), Color.rgb(18, 14, 46)),
@@ -154,7 +154,7 @@ class BrowserActivity : GamepadActivity() {
     }
 
     /** Dibuja la imagen llenando toda la vista, recortando lo que sobre (como un fondo de pantalla). */
-    private class CropDrawable(private val bmp: Bitmap) : Drawable() {
+    class CropDrawable(private val bmp: Bitmap) : Drawable() {
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         override fun draw(canvas: Canvas) {
             val w = bounds.width().toFloat()
