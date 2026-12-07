@@ -133,6 +133,10 @@ object PpssppGraphics {
         ExtraLevel("Suavizado", listOf(
             on("ppsspp_texture_deposterize"),
             Variable("ppsspp_texture_filtering", "Auto max quality"))),
+        // Experimento para juegos pesados (God of War): sin frameskip (que oculta el lag) pero con cache de texturas perezosa.
+        ExtraLevel("Velocidad (sin salto)", listOf(
+            on("ppsspp_skip_gpu_readbacks"),
+            on("ppsspp_lazy_texture_caching"))),
     )
 }
 

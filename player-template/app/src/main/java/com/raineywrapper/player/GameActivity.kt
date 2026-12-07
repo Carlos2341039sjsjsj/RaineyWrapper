@@ -841,6 +841,8 @@ class GameActivity : ComponentActivity() {
                         it.header(
                             when (config.system) {
                                 "ps2" -> "ps2 optimize=" + ps2Level() + " resolucion=" + prefs().getInt(PREF_RESOLUTION, 0)
+                                "psp" -> "psp backend=" + pspBackendLabel() + " graficos=" + PpssppGraphics.levels()[pspGfxLevel()].label +
+                                    " frameskip=" + PspFrameskip.levels()[pspFsLevel()].label + " resolucion=" + prefs().getInt(PREF_RESOLUTION, 0)
                                 "3ds" -> "3ds api=" + azaharApi() + " res=" + azaharRes() + " filtro=" + (if (!litePlusWeak() && !prefs().getBoolean(PREF_3DS_PERF, false)) (azaharTexLabel() ?: "ninguno") else "ninguno") +
                                     " reloj=" + azaharClock() + " rendimiento_alto=" + prefs().getBoolean(PREF_3DS_PERF, false)
                                 else -> "resolucion=" + prefs().getInt(PREF_RESOLUTION, 0)
