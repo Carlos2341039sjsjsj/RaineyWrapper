@@ -95,6 +95,7 @@ class GameActivity : ComponentActivity() {
         private const val PREF_DS_SOUND = "ds_sound_level"
         private const val PREF_DS_WFC = "ds_wfc_server"
         private const val PREF_DS_ONE = "ds_one_screen"
+        private const val PREF_3DS_FLIP_MODE = "flip_mode_3ds"
         private const val PREF_SCREEN_SIZE = "screen_size"
         private const val PREF_RES_SCALE = "res_scale"
         private const val PREF_MINI_SIZE = "mini_size"
@@ -721,7 +722,7 @@ class GameActivity : ComponentActivity() {
         try {
             android.system.Os.setenv(
                 "RAINEY_FLIP_Y",
-                if (config.system == "3ds" && prefs().getBoolean(PREF_3DS_FLIP, false)) "1" else "0",
+                if (config.system == "3ds" && flip3ds()) "1" else "0",
                 true,
             )
         } catch (e: Exception) { }
@@ -1159,8 +1160,8 @@ class GameActivity : ComponentActivity() {
             menu.refresh()
             Toast.makeText(this, "Renderizador cambiado. Toca 'Restart game' para aplicarlo", Toast.LENGTH_LONG).show()
         }.takeIf { config.system == "3ds" },
-        GameMenu.Item({ "Invertir imagen: " + (if (prefs().getBoolean(PREF_3DS_FLIP, false)) "si" else "no") }) {
-            prefs().edit().putBoolean(PREF_3DS_FLIP, !prefs().getBoolean(PREF_3DS_FLIP, false)).commit()
+        GameMenu.Item({ "Invertir imagen: " + flip3dsLabel() }) {
+            prefs().edit().putInt(PREF_3DS_FLIP_MODE, (flip3dsMode() + 1) % 3).commit()
             restartGame()
         }.takeIf { config.system == "3ds" },
         GameMenu.Item({
@@ -2016,6 +2017,21 @@ class GameActivity : ComponentActivity() {
 
     /** 0 = Auto, 1 = OpenGL, 2 = Vulkan, 3 = Software (citra_graphics_api). */
     private fun azaharApi() = prefs().getInt(PREF_3DS_API, 0).coerceIn(0, 3)
+
+    /** 0 automatico (Vulkan se invierte, el resto no), 1 siempre, 2 nunca. */
+    private fun flip3dsMode() = prefs().getInt(PREF_3DS_FLIP_MODE, 0).coerceIn(0, 2)
+
+    private fun flip3ds() = when (flip3dsMode()) {
+        1 -> true
+        2 -> false
+        else -> azaharApi() == 2
+    }
+
+    private fun flip3dsLabel() = when (flip3dsMode()) {
+        1 -> "si"
+        2 -> "no"
+        else -> "automatico (" + (if (flip3ds()) "si" else "no") + ")"
+    }
 
     private fun azaharApiLabel() = when (azaharApi()) {
         1 -> "OpenGL"
