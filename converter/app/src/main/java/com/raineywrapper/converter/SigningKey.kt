@@ -43,6 +43,27 @@ object SigningKey {
 
     private fun dir(context: Context) = File(context.filesDir, "key").apply { mkdirs() }
 
+    /** Copia de seguridad fuera de la app: si se desinstala RaineyWrapper la clave no se pierde y los juegos siguen actualizandose. */
+    private val backupFolder: File get() = File(Environment.getExternalStorageDirectory(), "RaineyWrapper/key-backup")
+
+    private val FILES = listOf(KEYSTORE, PROPS, "origin")
+
+    private fun backup(context: Context) {
+        runCatching {
+            val b = backupFolder
+            b.mkdirs()
+            for (n in FILES) File(dir(context), n).takeIf { it.exists() }?.copyTo(File(b, n), overwrite = true)
+        }
+    }
+
+    private fun restore(context: Context): Boolean = runCatching {
+        val b = backupFolder
+        if (File(b, KEYSTORE).exists() && File(b, PROPS).exists()) {
+            for (n in FILES) File(b, n).takeIf { it.exists() }?.copyTo(File(dir(context), n), overwrite = true)
+            true
+        } else false
+    }.getOrDefault(false)
+
     fun exists(context: Context) = File(dir(context), KEYSTORE).exists() && File(dir(context), PROPS).exists()
 
     /** Imports from [importFolder] if present (then deletes it there), else generates a key if none exists. */
@@ -57,10 +78,16 @@ object SigningKey {
             src.listFiles()?.forEach { it.delete() }
             src.delete()
             File(target, "origin").writeText("imported")
+            backup(context)
             return "imported"
         }
-        if (exists(context)) return "existing"
+        if (!exists(context) && restore(context)) return "restored"
+        if (exists(context)) {
+            if (!File(backupFolder, KEYSTORE).exists()) backup(context)
+            return "existing"
+        }
         generate(context)
+        backup(context)
         return "generated"
     }
 

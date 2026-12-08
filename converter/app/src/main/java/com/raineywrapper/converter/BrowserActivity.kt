@@ -263,6 +263,7 @@ class BrowserActivity : GamepadActivity() {
                 val origin = withContext(Dispatchers.IO) { runCatching { SigningKey.ensure(this@BrowserActivity) } }
                 origin.onSuccess {
                     if (it == "imported") toast("Clave de firma importada de tu computadora. Los juegos hechos en ambos lados se pueden actualizar entre si.")
+                    if (it == "restored") toast("Clave de firma recuperada de la copia de seguridad: tus juegos se pueden seguir actualizando.")
                     if (it == "generated") toast("Se creo la clave de firma de este dispositivo.")
                 }.onFailure { toast("Problema con la clave de firma: ${it.message}") }
             }

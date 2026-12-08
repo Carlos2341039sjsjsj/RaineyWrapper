@@ -105,6 +105,7 @@ object Library {
             }
         }
         status("Firmando ${game.title}…", null)
+        SigningKey.ensure(context)
         val key = SigningKey.load(context)
         ApkPatcher.sign(unsigned, signed, key.key, key.certs)
         unsigned.delete()
