@@ -173,6 +173,7 @@ class LibraryActivity : GamepadActivity() {
         if (old.isNotEmpty()) {
             top.addView(button("Actualizar todos (${old.size})", red = true) { updateAll(old) }, LinearLayout.LayoutParams(0, dp(52), 1f))
         }
+        for (i in 0 until top.childCount) (top.getChildAt(i) as? android.widget.Button)?.let { compact(it) }
         content.addView(top)
 
         statusText = label("", 13f, Palette.SUBTLE).apply { setPadding(0, dp(10), 0, dp(4)); visibility = View.GONE }
@@ -183,6 +184,12 @@ class LibraryActivity : GamepadActivity() {
             return
         }
         for (g in games) content.addView(row(g, g in old))
+    }
+
+    private fun compact(b: android.widget.Button) {
+        b.textSize = 13f
+        b.setPadding(dp(4), 0, dp(4), 0)
+        b.maxLines = 1
     }
 
     private fun row(g: GameApp, outdated: Boolean): View {
@@ -212,6 +219,7 @@ class LibraryActivity : GamepadActivity() {
         buttons.addView(button("Borrar", red = true) {
             startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${g.pkg}")))
         }, LinearLayout.LayoutParams(0, dp(46), 1f))
+        for (i in 0 until buttons.childCount) (buttons.getChildAt(i) as? android.widget.Button)?.let { compact(it) }
         box.addView(buttons)
         return box.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
@@ -233,7 +241,7 @@ class LibraryActivity : GamepadActivity() {
                     statusText.text = "Instalando ${g.title}…"
                     val r = Installer.install(this@LibraryActivity, apk, g.pkg) { }
                     if (r is Installer.Result.Failure) {
-                        problems += "${g.title}: ${r.message}\n(Si dice que la firma no coincide, ese juego se creo con otra clave: borralo y crealo de nuevo.)"
+                        problems += "${g.title}: ${r.message}\n\nSi habla de otra clave/firma: ese juego se creo con una clave distinta. Borralo (se pierden sus partidas) y crealo de nuevo; los que crees desde ahora se podran actualizar siempre."
                     }
                 } catch (e: UserError) {
                     problems += "${g.title}: ${e.message}"
