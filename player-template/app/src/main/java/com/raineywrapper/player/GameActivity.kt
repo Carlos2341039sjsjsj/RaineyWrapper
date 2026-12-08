@@ -718,6 +718,10 @@ class GameActivity : ComponentActivity() {
                 listOfNotNull(InternalResolution.levels(config.system).getOrNull(startedResolution)?.variable) + (if (config.system == "psp") PpssppMultiplayer.levels().getOrNull(startedMultiplayer)?.variables.orEmpty() else emptyList()) + (if (config.system == "psp") PpssppGraphics.levels().getOrNull(startedPspGfx)?.variables.orEmpty() else emptyList()) + (if (config.system == "n64") N64Options.levels().getOrNull(startedN64)?.variables.orEmpty() else emptyList()) + (if (config.system == "psp") PspFrameskip.levels().getOrNull(startedPspFs)?.variables.orEmpty() else emptyList()) + (if (config.system in listOf("wii", "gamecube", "gc")) dolphinClockVars() else emptyList()) + modTextureVariables() + pspBackendVariables() + (if (config.system == "psp" && prefs().getBoolean(PREF_PSP_CHEATS, false)) listOf(Variable("ppsspp_cheats", "enabled")) else emptyList()) + (if (config.system in listOf("wii", "gamecube", "gc")) DolphinOptimize.levels().getOrNull(startedDolphin)?.variables.orEmpty() else emptyList())
         }
 
+        // Pantalla completa estirada: la dibuja el codigo nativo (llena de borde a borde sin depender de la proporcion del nucleo).
+        try {
+            android.system.Os.setenv("RAINEY_FILL", if (screenSize() == 4 && !isDualScreen()) "1" else "0", true)
+        } catch (e: Exception) { }
         // Imagen invertida (3DS): el codigo nativo lee esta variable al crear el video.
         try {
             android.system.Os.setenv(
@@ -1970,7 +1974,7 @@ class GameActivity : ComponentActivity() {
 
     /** "Estirar": agranda la imagen en un solo eje hasta tocar los bordes (deforma un poco; no en DS/3DS por el toque). */
     private fun applyStretch(view: View, dsSplit: Pair<Int, Int>?) {
-        if (screenSize() != 4 || dsSplit != null) return
+        if (screenSize() != 4 || dsSplit != null || !isDualScreen()) return
         if (isDualScreen() && dsOne() != 1) return
         try {
             val dm = resources.displayMetrics

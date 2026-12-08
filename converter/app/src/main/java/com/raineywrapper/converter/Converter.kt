@@ -8,7 +8,7 @@ import java.io.File
 /** ROM -> signed game APK, using the prebuilt player APK bundled in assets/. */
 object Converter {
     private const val TEMPLATE_ASSET = "player.apk"
-    private const val TEMPLATE_PACKAGE = "com.raineywrapper.template"
+    internal const val TEMPLATE_PACKAGE = "com.raineywrapper.template"
     private const val MARGIN = 150L shl 20
 
     class Request(
@@ -88,7 +88,7 @@ object Converter {
     }
 
     /** The bundled player APK, copied out once per version of this app so ZipFile can read it. */
-    private fun templateFile(context: Context): File {
+    internal fun templateFile(context: Context): File {
         val file = File(context.filesDir, TEMPLATE_ASSET)
         val marker = File(context.filesDir, "$TEMPLATE_ASSET.version")
         val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()

@@ -190,10 +190,8 @@ class WebGameActivity : ComponentActivity() {
         root = moved ?: index.parentFile
         mode = pickMode()
         // Juegos Flash: la pantalla queda siempre entre los controles (no se cambia). El resto de los juegos web la recuerdan.
-        screenMode = if (isSwf()) "normal" else (
-            prefs.getString(screenKey(), null)?.takeIf { it == "big" || it == "normal" || it == "small" }
-                ?: (if (prefs.contains(fitKey()) && prefs.getBoolean(fitKey(), false)) "normal" else "big")
-            )
+        screenMode = prefs.getString(screenKey(), null)?.takeIf { it == "big" || it == "normal" || it == "small" || it == "stretch" }
+            ?: if (isSwf()) "normal" else (if (prefs.contains(fitKey()) && prefs.getBoolean(fitKey(), false)) "normal" else "big")
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
@@ -389,6 +387,13 @@ class WebGameActivity : ComponentActivity() {
 
             // Tras recargar (o cerrar el menu) el WebView devuelve el foco al juego: sin foco no le llegan las teclas.
             override fun onPageFinished(view: WebView, url: String?) {
+                if (screenMode == "stretch" && !isSwf()) {
+                    view.evaluateJavascript(
+                        "(function(){var s=document.createElement('style');s.textContent='canvas{position:fixed!important;left:0!important;top:0!important;" +
+                            "width:100vw!important;height:100vh!important;margin:0!important;transform:none!important}';document.head.appendChild(s);})()",
+                        null,
+                    )
+                }
                 focusGame()
             }
         }
@@ -425,6 +430,7 @@ class WebGameActivity : ComponentActivity() {
     private fun screenLabel() = when (screenMode) {
         "normal" -> "Normal (entre los controles)"
         "small" -> "Chica (deja ver la vida arriba)"
+        "stretch" -> "Estirada (llena todo, deforma un poco)"
         else -> "Grande (toda la pantalla)"
     }
 
@@ -432,7 +438,7 @@ class WebGameActivity : ComponentActivity() {
     private fun webParams(): FrameLayout.LayoutParams {
         val lp = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         val dm = resources.displayMetrics
-        if (screenMode != "big" && dm.widthPixels > dm.heightPixels) {
+        if (screenMode != "big" && screenMode != "stretch" && dm.widthPixels > dm.heightPixels) {
             val side = (dm.widthPixels * 0.19f).toInt()
             // Chica: ademas deja una franja arriba y abajo, para que la barra de vida no quede bajo el boton del menu.
             val vert = if (screenMode == "small") (dm.heightPixels * 0.14f).toInt() else 0
@@ -779,7 +785,7 @@ class WebGameActivity : ComponentActivity() {
 <script>
 window.addEventListener("error", function (e) { window.__err = String(e.message || e).slice(0, 60); });
 window.RufflePlayer = window.RufflePlayer || {};
-${scaleJs}window.RufflePlayer.config = { autoplay: "on", unmuteOverlay: "hidden", letterbox: "on", splashScreen: false, warnOnUnsupportedContent: false, contextMenu: "off", quality: "${swfQuality()}"$renderer };
+${scaleJs}window.RufflePlayer.config = { autoplay: "on", unmuteOverlay: "hidden", letterbox: "on", ${if (screenMode == "stretch") "scale: \"exactFit\", forceScale: true, " else ""}splashScreen: false, warnOnUnsupportedContent: false, contextMenu: "off", quality: "${swfQuality()}"$renderer };
 </script>
 <script src="/__ruffle/ruffle.js"></script>
 </head><body><div id="p"></div>
@@ -963,13 +969,12 @@ window.addEventListener("DOMContentLoaded", function () {
             prefs.edit().putString(modeKey(), mode).apply()
             setupOverlay(hidden)
         })
-        if (!isSwf()) {
-            items.add("Pantalla: " + screenLabel() to {
-                screenMode = when (screenMode) { "big" -> "normal"; "normal" -> "small"; else -> "big" }
-                prefs.edit().putString(screenKey(), screenMode).apply()
-                web?.layoutParams = webParams()
-            })
-        }
+        items.add("Pantalla: " + screenLabel() to {
+            screenMode = when (screenMode) { "big" -> "stretch"; "stretch" -> "normal"; "normal" -> "small"; else -> "big" }
+            prefs.edit().putString(screenKey(), screenMode).apply()
+            web?.layoutParams = webParams()
+            web?.reload()
+        })
         if (isSwf()) {
             items.add("Calidad de Flash: " + (if (swfLite()) "Baja (modo ligero)" else qualityLabel()) to {
                 val next = when (swfQuality()) { "low" -> "medium"; "medium" -> "high"; else -> "low" }

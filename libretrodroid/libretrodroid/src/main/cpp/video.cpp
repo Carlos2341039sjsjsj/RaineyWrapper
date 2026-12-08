@@ -111,6 +111,7 @@ GLuint createProgram(const char* pVertexSource, const char* pFragmentSource) {
 // RAINEY_MINI: 0 = apagado, 1 = DS, 2 = 3DS.
 static int gMiniMode = 0;
 static bool gMiniFill = false;
+static bool gFill = false;  // RAINEY_FILL=1: la imagen llena toda la pantalla (estirada), sin franjas negras
 static bool gMiniStretch = false;  // RAINEY_MINI_FILL=2: la imagen de arriba se estira hasta los bordes
 static float gMiniW = 0.16f;  // ancho de la mini como fraccion del ancho de la pantalla
 static int gMiniPos = 0;      // 0 arriba der., 1 arriba izq., 2 abajo der., 3 abajo izq.
@@ -123,6 +124,8 @@ static void readMiniMode() {
     const char *f = getenv("RAINEY_MINI_FILL");
     gMiniFill = f != nullptr && f[0] == '1';
     gMiniStretch = f != nullptr && f[0] == '2';
+    const char *fl = getenv("RAINEY_FILL");
+    gFill = fl != nullptr && fl[0] == '1';
     const char *mw = getenv("RAINEY_MINI_W");
     if (mw != nullptr) {
         float mv = (float) atof(mw);
@@ -306,6 +309,7 @@ void Video::renderFrame() {
             );
             if (drawMini && gMiniStretch) stretchQuad(vertices.data());
         }
+        if (isLastPass && gFill && gMiniMode == 0 && vertices.size() >= 12) stretchQuad(vertices.data());
         for (size_t c = 0; c + 1 < coordinates.size(); c += 2) {
             coordinates[c] *= used.first;
             coordinates[c + 1] *= used.second;
