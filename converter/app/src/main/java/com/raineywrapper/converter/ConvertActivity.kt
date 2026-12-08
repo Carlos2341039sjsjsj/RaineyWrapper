@@ -437,7 +437,10 @@ class ConvertActivity : GamepadActivity() {
                 "BIOS: ${bios.values.first().name}"
             }
         }
-        if (source.system.isExternal) {
+        if (source.system.id == "love") {
+            lines += "Se copia dentro de la app (juego de ${formatSize(romFile.length())}) junto al reproductor oficial de LÖVE 11.5. " +
+                "La primera vez que conviertas un juego de LÖVE se descarga ese reproductor (unos 12 MB) y hace falta internet."
+        } else if (source.system.isExternal) {
             if (installedEmulators.isEmpty()) {
                 val names = source.system.external.map { it.name }.distinct().joinToString(" or ")
                 lines += "⚠ Install $names first; this game app opens the game in it."

@@ -82,6 +82,12 @@ public final class ApkPatcher {
         /** Zip entries to overwrite, e.g. "res/mipmap-xxhdpi-v4/ic_launcher_foreground.png". */
         public final Map<String, byte[]> replace = new LinkedHashMap<>();
         public final List<Asset> assets = new ArrayList<>();
+        /** Carpeta de assets donde va el juego; null = assets/game/. */
+        public String assetDir;
+        /** Alinea las entradas STORED (resources.arsc a 4 bytes, .so a 16 KB) como zipalign; hace falta con plantillas ajenas. */
+        public boolean align;
+        /** No renombrar nombres de clases que empiezan con el paquete de la plantilla (plantillas ajenas). */
+        public boolean keepClassNames;
     }
 
     public interface Progress {
@@ -99,7 +105,8 @@ public final class ApkPatcher {
         long[] done = {0};
 
         try (ZipFile in = new ZipFile(template);
-             ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(out), 1 << 16))) {
+             CountingOutput counter = new CountingOutput(new BufferedOutputStream(new FileOutputStream(out), 1 << 16));
+             ZipOutputStream zip = new ZipOutputStream(counter)) {
             byte[] buffer = new byte[1 << 16];
             Enumeration<? extends ZipEntry> entries = in.entries();
             while (entries.hasMoreElements()) {
@@ -117,11 +124,14 @@ public final class ApkPatcher {
                 }
 
                 zip.setLevel(Deflater.DEFAULT_COMPRESSION);
+                byte[] pad = (spec.align && entry.getMethod() == ZipEntry.STORED)
+                        ? alignExtra(counter.count, name, name.endsWith(".so") ? 16384 : 4) : null;
                 if (replacement != null) {
-                    putBytes(zip, name, replacement, entry.getMethod() == ZipEntry.DEFLATED);
+                    putBytes(zip, name, replacement, entry.getMethod() == ZipEntry.DEFLATED, pad);
                 } else {
                     ZipEntry copy = new ZipEntry(name);
                     copy.setMethod(entry.getMethod());
+                    if (pad != null) copy.setExtra(pad);
                     if (entry.getMethod() == ZipEntry.STORED) {
                         copy.setSize(entry.getSize());
                         copy.setCompressedSize(entry.getSize());
@@ -138,7 +148,7 @@ public final class ApkPatcher {
             // Games are large; favour speed over a few percent of size.
             zip.setLevel(Deflater.BEST_SPEED);
             for (Asset asset : spec.assets) {
-                String name = GAME_DIR + asset.name;
+                String name = (spec.assetDir != null ? spec.assetDir : GAME_DIR) + asset.name;
                 ZipEntry entry = new ZipEntry(name);
                 if (asset.compress) {
                     entry.setMethod(ZipEntry.DEFLATED);
@@ -198,7 +208,8 @@ public final class ApkPatcher {
                 ResXmlAttribute attr = attrs.next();
                 if (attr.getValueType() != ValueType.STRING) continue;
                 String value = attr.getValueAsString();
-                if (value != null && value.startsWith(spec.templatePackage + ".")) {
+                if (value != null && value.startsWith(spec.templatePackage + ".")
+                        && !(spec.keepClassNames && looksLikeClassName(value))) {
                     attr.setValueAsString(spec.packageName + value.substring(spec.templatePackage.length()));
                 }
             }
@@ -207,8 +218,54 @@ public final class ApkPatcher {
         return manifest.getBytes();
     }
 
-    private static void putBytes(ZipOutputStream zip, String name, byte[] data, boolean deflate) throws IOException {
+    /** Cuenta los bytes escritos, para saber en que posicion cae cada entrada del zip. */
+    private static final class CountingOutput extends java.io.FilterOutputStream {
+        long count;
+
+        CountingOutput(OutputStream out) {
+            super(out);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            out.write(b);
+            count++;
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            out.write(b, off, len);
+            count += len;
+        }
+    }
+
+    /** Campo "extra" de relleno para que los datos de la entrada empiecen en un multiplo de alignment (como zipalign). */
+    static byte[] alignExtra(long offset, String name, int alignment) {
+        long dataStart = offset + 30 + name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        int pad = (int) ((alignment - (dataStart % alignment)) % alignment);
+        if (pad == 0) return null;
+        if (pad < 4) pad += alignment;
+        byte[] extra = new byte[pad];
+        extra[0] = 0x35;
+        extra[1] = (byte) 0xD9;
+        extra[2] = (byte) ((pad - 4) & 0xFF);
+        extra[3] = (byte) (((pad - 4) >> 8) & 0xFF);
+        return extra;
+    }
+
+    /** "org.x.GameActivity" (clase, termina en CamelCase) frente a "org.x.SOME_PERMISSION" o "org.x.fileprovider". */
+    static boolean looksLikeClassName(String value) {
+        String last = value.substring(value.lastIndexOf('.') + 1);
+        if (last.isEmpty() || !Character.isUpperCase(last.charAt(0))) return false;
+        for (int i = 0; i < last.length(); i++) {
+            if (Character.isLowerCase(last.charAt(i))) return true;
+        }
+        return false;
+    }
+
+    private static void putBytes(ZipOutputStream zip, String name, byte[] data, boolean deflate, byte[] pad) throws IOException {
         ZipEntry entry = new ZipEntry(name);
+        if (pad != null) entry.setExtra(pad);
         if (deflate) {
             entry.setMethod(ZipEntry.DEFLATED);
         } else {

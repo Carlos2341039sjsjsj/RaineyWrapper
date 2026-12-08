@@ -64,6 +64,12 @@ data class ExternalEmulator(
 object Systems {
     @Volatile private var cache: List<GameSystem>? = null
 
+    /** LÖVE no esta en systems.json (lo usa tambien el constructor de escritorio): se agrega aqui. */
+    private val loveSystem = GameSystem(
+        id = "love", name = "LÖVE (.love)", core = null, extensions = listOf("love"), folders = listOf("love", "love2d"),
+        disc = false, external = emptyList(), bios = emptyList(), biosRequired = false,
+    )
+
     fun all(context: Context): List<GameSystem> = cache ?: run {
         val json = JSONObject(context.assets.open("systems.json").bufferedReader().use { it.readText() })
         val systems = json.getJSONObject("systems")
@@ -91,7 +97,7 @@ object Systems {
                 folderGame = s.optBoolean("folderGame", false),
                 webUrl = s.optBoolean("webUrl", false),
             )
-        }.toList().also { cache = it }
+        }.toList().let { list -> if (list.any { it.id == "love" }) list else list + loveSystem }.also { cache = it }
     }
 
     private fun JSONArray.strings() = List(length()) { getString(it) }
@@ -314,6 +320,15 @@ sealed class GameSource(val file: File, val system: GameSystem) {
             }
             if (ext == "zip") return resolveZip(context, file, systemOverride)
 
+            if (ext == "love") {
+                val ok = try { ZipFile(file).use { it.getEntry("main.lua") != null } } catch (e: Exception) { false }
+                if (!ok) {
+                    throw UserError(
+                        "${file.name} no es un juego de LÖVE valido: un .love es un zip que tiene main.lua en su raiz " +
+                            "(no dentro de una carpeta).",
+                    )
+                }
+            }
             val cue = File(file.parentFile, file.nameWithoutExtension + ".cue")
             if (ext in TRACK_EXTENSIONS && cue.exists()) {
                 throw UserError("${file.name} is one track of a disc.\n\nPick ${cue.name} instead.")
