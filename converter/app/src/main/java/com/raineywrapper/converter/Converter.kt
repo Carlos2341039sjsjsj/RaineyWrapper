@@ -44,6 +44,12 @@ object Converter {
 
     fun convert(context: Context, request: Request, status: Status): File {
         val needed = spaceNeeded(request.source, request.embed)
+        if (request.embed && !request.source.system.folderGame && (needed - MARGIN) / 2 > 3_900_000_000L) {
+            throw UserError(
+                "Este juego pesa mas de 3.9 GB y no cabe dentro de un APK (limite de Android ~4 GB).\n\n" +
+                    "Elige \"Jugar desde donde esta el archivo\", o convierte la ISO a CHD (queda mucho mas chica) y vuelve a probar.",
+            )
+        }
         val free = freeSpace(context)
         if (free < needed) {
             throw UserError(

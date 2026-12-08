@@ -396,7 +396,8 @@ class ConvertActivity : GamepadActivity() {
         // External emulators read the file in place; PS2 images are too big to bundle anyway.
         // Folder games (RPG Maker) need every file next to the .exe / .html, so they always play in place.
         embedRadio.isEnabled = !external && !folder
-        val link = source.canLink
+        // PS2: por defecto el juego va dentro del APK (con su BIOS) para poder pasarselo a otra persona.
+        val link = source.canLink && source.system.name != "PlayStation 2"
         (if (link) linkRadio else embedRadio).isChecked = true
 
         installedEmulators = source.system.external.filter { isInstalled(it.packageName) }.distinctBy { it.packageName }

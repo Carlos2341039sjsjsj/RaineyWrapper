@@ -60,7 +60,7 @@ class TouchOverlay(
         private const val L2 = KeyEvent.KEYCODE_BUTTON_L2
         private const val R2 = KeyEvent.KEYCODE_BUTTON_R2
         private const val MENU = -1
-        const val STYLE_COUNT = 6 // Clasico, PlayStation, Xbox, Wii U / Switch, PS2, Redondo
+        const val STYLE_COUNT = 7 // (6 = Switch) Clasico, PlayStation, Xbox, Wii U / Switch, PS2, Redondo
 
         fun layoutFor(system: String, wiiController: WiiController = WiiController.NUNCHUK): Layout = when (system) {
             "nes", "lynx", "ngp" -> Layout(listOf(Face("B", B, -0.45f, 0.25f), Face("A", A, 0.45f, -0.25f)), emptyList())
@@ -347,6 +347,7 @@ class TouchOverlay(
         3 -> "Wii U / Switch"
         4 -> "PS2 (DualShock)"
         5 -> "Redondo (estilo referencia)"
+        6 -> "Switch (stick arriba, como control Pro)"
         else -> "Clásico"
     }
 
@@ -372,6 +373,7 @@ class TouchOverlay(
         return when (controlStyle) {
             1, 4 -> listOf("△", "○", "✕", "□")[s]
             2 -> listOf("Y", "B", "A", "X")[s]
+            3, 6 -> listOf("X", "A", "B", "Y")[s]
             else -> label
         }
     }
@@ -796,17 +798,20 @@ class TouchOverlay(
         val mainCy = h - margin - mainR - unit * 0.3f
         val upperR = unit * 1.05f
         val upperCy = (margin + 2 * unit * 0.85f + unit * 0.25f + (mainCy - mainR * 1.45f)) / 2
-        val wiiu = controlStyle == 3 && layout.rightStick
+        val wiiu = (controlStyle == 3 || controlStyle == 6) && layout.rightStick
+        // Switch / control Pro: stick izquierdo arriba y cruceta abajo (botones arriba a la derecha, stick derecho abajo).
+        val pro = controlStyle == 6 && layout.leftStick
         for (stick in sticks) {
             if (stick.right) {
                 if (wiiu) { stick.r = mainR * 0.75f; stick.cx = w - margin - mainR; stick.cy = mainCy }
                 else { stick.r = upperR; stick.cx = w - margin - mainR; stick.cy = upperCy }
             } else {
-                stick.r = mainR; stick.cx = mainCx; stick.cy = mainCy
+                if (pro) { stick.r = upperR; stick.cx = mainCx; stick.cy = upperCy }
+                else { stick.r = mainR; stick.cx = mainCx; stick.cy = mainCy }
             }
         }
         if (layout.leftStick) {
-            dpadR = upperR; dpadCx = mainCx; dpadCy = upperCy
+            if (pro) { dpadR = mainR; dpadCx = mainCx; dpadCy = mainCy } else { dpadR = upperR; dpadCx = mainCx; dpadCy = upperCy }
         } else {
             dpadR = mainR; dpadCx = mainCx; dpadCy = mainCy
         }
