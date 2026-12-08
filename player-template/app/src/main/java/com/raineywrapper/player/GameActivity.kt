@@ -140,6 +140,49 @@ class GameActivity : ComponentActivity() {
     /** Physical Start/Select currently held, for the Start+Select menu shortcut. */
     private val heldCombo = mutableSetOf<Int>()
 
+    /** Elegir el archivo del juego cuando el APK (enlazado) se paso a otro telefono y la ruta original no existe. */
+    private val pickRom = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val path = pathFromUri(uri)
+        if (path == null || !File(path).isFile) {
+            toast("No pude leer la ruta de ese archivo. Elige el juego desde el almacenamiento interno o la tarjeta SD (carpeta Download o similar).")
+            return@registerForActivityResult
+        }
+        getSharedPreferences("rom_override", MODE_PRIVATE).edit().putString("path", path).apply()
+        config = GameConfig.load(this)
+        clearMessage()
+        prepareAndStart()
+    }
+
+    private fun pathFromUri(uri: Uri): String? {
+        try {
+            if (uri.authority == "com.android.externalstorage.documents") {
+                val parts = DocumentsContract.getDocumentId(uri).split(":", limit = 2)
+                if (parts.size != 2) return null
+                val base = if (parts[0] == "primary") Environment.getExternalStorageDirectory().path else "/storage/" + parts[0]
+                return base + "/" + parts[1]
+            }
+            if (uri.authority == "com.android.providers.downloads.documents") {
+                val id = DocumentsContract.getDocumentId(uri)
+                if (id.startsWith("raw:")) return id.removePrefix("raw:")
+            }
+            contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { c ->
+                if (c.moveToFirst()) return c.getString(0)
+            }
+        } catch (_: Exception) {
+        }
+        return null
+    }
+
+    private fun showMissingRom() {
+        showMessage(
+            "No encuentro el archivo del juego:\n${config.rom}\n\n" +
+                "Si te pasaron este juego, elige el archivo del juego (la ISO) que tienes en tu telefono. Tiene que ser el mismo juego. " +
+                "Se recuerda la ruta que elijas. Con Atras sales.",
+            "Elegir archivo del juego",
+        ) { pickRom.launch(arrayOf("*/*")) }
+    }
+
     private val pickMod = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importMod(uri)
     }
@@ -644,6 +687,10 @@ class GameActivity : ComponentActivity() {
                     Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
                 )
             }
+            return
+        }
+        if (config.linked && !File(config.rom).exists()) {
+            showMissingRom()
             return
         }
         if (config.external.isNotEmpty()) {

@@ -48,7 +48,12 @@ data class GameConfig(
         fun load(context: Context): GameConfig {
             val json = context.assets.open("$ASSET_DIR/game.json").bufferedReader().use { it.readText() }
             val obj = JSONObject(json)
-            val rom = obj.getString("rom")
+            var rom = obj.getString("rom")
+            // Juego enlazado en otro telefono: si el archivo original no esta, se usa el que la persona eligio.
+            if (obj.optBoolean("linked", false) && !File(rom).exists()) {
+                val alt = context.getSharedPreferences("rom_override", Context.MODE_PRIVATE).getString("path", null)
+                if (alt != null && File(alt).exists()) rom = alt
+            }
             val files = obj.optJSONArray("files")?.let { arr -> List(arr.length()) { arr.getString(it) } } ?: listOf(rom)
             return GameConfig(
                 title = obj.getString("title"),
