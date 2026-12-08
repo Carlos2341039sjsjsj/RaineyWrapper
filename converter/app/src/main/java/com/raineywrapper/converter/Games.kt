@@ -377,6 +377,13 @@ sealed class GameSource(val file: File, val system: GameSystem) {
                 if (UnityPc.looksLikeGame(entries.map { it.name })) {
                     throw UserError("${file.name} es un juego de PC (Unity).\n\nDescomprimelo primero y elegi su .exe.")
                 }
+                if (entries.any { File(it.name).ext == "exe" }) {
+                    throw UserError(
+                        "${file.name} es un juego de PC (Windows), no una ROM.\n\n" +
+                            "Esos juegos solo se pueden convertir si estan hechos con RPG Maker (MV/MZ o VX Ace), GameMaker, Unity o son juegos web. " +
+                            "Shovel Knight y otros juegos nativos de PC no son compatibles.",
+                    )
+                }
                 if (entries.any { File(it.name).ext == "cue" }) {
                     throw UserError("${file.name} contains a disc image (.cue).\n\nUnzip it first, then pick the .cue file.")
                 }
