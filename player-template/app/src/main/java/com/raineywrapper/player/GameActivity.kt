@@ -153,7 +153,7 @@ class GameActivity : ComponentActivity() {
             toast("No pude leer la ruta de ese archivo. Elige el juego desde el almacenamiento interno o la tarjeta SD (carpeta Download o similar).")
             return@registerForActivityResult
         }
-        getSharedPreferences("rom_override", MODE_PRIVATE).edit().putString("path", path).apply()
+        GameConfig.saveOverride(this, path)
         config = GameConfig.load(this)
         clearMessage()
         prepareAndStart()
@@ -695,7 +695,20 @@ class GameActivity : ComponentActivity() {
             return
         }
         if (config.linked && movedFile() == null && !File(config.rom).exists()) {
-            showMissingRom()
+            // Antes de pedir nada, buscar la ISO por nombre en el telefono.
+            starting = true
+            toast("Buscando el archivo del juego...")
+            lifecycleScope.launch {
+                val found = withContext(Dispatchers.IO) { GameConfig.findRom(File(config.rom).name) }
+                starting = false
+                if (found != null) {
+                    GameConfig.saveOverride(this@GameActivity, found)
+                    config = GameConfig.load(this@GameActivity)
+                    prepareAndStart()
+                } else {
+                    showMissingRom()
+                }
+            }
             return
         }
         if (config.external.isNotEmpty()) {

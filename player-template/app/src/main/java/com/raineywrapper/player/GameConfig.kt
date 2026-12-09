@@ -45,14 +45,50 @@ data class GameConfig(
         private const val ASSET_DIR = "game"
         private const val SPACE_MARGIN = 50L shl 20
 
+        private fun backupFile(context: Context) =
+            File(android.os.Environment.getExternalStorageDirectory(), "RaineyWrapper/rutas/" + context.packageName + ".txt")
+
+        /** Guarda la ruta de la ISO elegida: en la app y en /RaineyWrapper/rutas (sobrevive a reinstalar). */
+        fun saveOverride(context: Context, path: String) {
+            context.getSharedPreferences("rom_override", Context.MODE_PRIVATE).edit().putString("path", path).apply()
+            runCatching {
+                val f = backupFile(context)
+                f.parentFile?.mkdirs()
+                f.writeText(path)
+            }
+        }
+
+        /** Busca un archivo por nombre en el almacenamiento (hasta 5 carpetas de profundidad). */
+        fun findRom(name: String): String? {
+            val queue = ArrayDeque<Pair<File, Int>>()
+            queue.add(android.os.Environment.getExternalStorageDirectory() to 0)
+            File("/storage").listFiles()?.filter { it.name != "emulated" && it.name != "self" }?.forEach { queue.add(it to 0) }
+            var seen = 0
+            while (queue.isNotEmpty() && seen < 40000) {
+                val (dir, depth) = queue.removeFirst()
+                val list = dir.listFiles() ?: continue
+                for (f in list) {
+                    seen++
+                    if (f.isFile) {
+                        if (f.name.equals(name, ignoreCase = true)) return f.absolutePath
+                    } else if (depth < 5 && f.name != "Android" && !f.name.startsWith(".")) {
+                        queue.add(f to depth + 1)
+                    }
+                }
+            }
+            return null
+        }
+
         fun load(context: Context): GameConfig {
             val json = context.assets.open("$ASSET_DIR/game.json").bufferedReader().use { it.readText() }
             val obj = JSONObject(json)
             var rom = obj.getString("rom")
-            // Juego enlazado en otro telefono: si el archivo original no esta, se usa el que la persona eligio.
+            // Juego enlazado: si el archivo original no esta, se usa el que la persona eligio (guardado en la app o en /RaineyWrapper/rutas).
             if (obj.optBoolean("linked", false) && !File(rom).exists()) {
                 val alt = context.getSharedPreferences("rom_override", Context.MODE_PRIVATE).getString("path", null)
-                if (alt != null && File(alt).exists()) rom = alt
+                    ?.takeIf { File(it).exists() }
+                    ?: runCatching { backupFile(context).readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() && File(it).exists() }
+                if (alt != null) rom = alt
             }
             val files = obj.optJSONArray("files")?.let { arr -> List(arr.length()) { arr.getString(it) } } ?: listOf(rom)
             return GameConfig(

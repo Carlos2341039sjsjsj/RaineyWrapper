@@ -114,16 +114,84 @@ object Library {
         return game.versionCode < mine
     }
 
+    private val EMBED_EXT = setOf(
+        "iso", "chd", "cso", "zso", "gcm", "rvz", "wbfs", "nds", "3ds", "cci", "cia", "gba", "gbc", "gb", "nes", "sfc", "smc",
+        "n64", "z64", "v64", "md", "gen", "smd", "gg", "sms", "pbp", "xiso", "wad", "a26", "pce", "ngp", "ws", "wsc",
+        "swf", "gcz", "ciso", "cxi", "32x", "sg", "vb",
+    )
+    private val ALREADY_COMPRESSED = setOf("chd", "pbp", "zip", "7z")
+
+    /** Un juego enlazado de un solo archivo se puede pasar a "ISO dentro del APK". */
+    fun canEmbed(game: GameApp): Boolean {
+        val j = readGameJson(game.sourceDir) ?: return false
+        if (!j.optBoolean("linked", false)) return false
+        if ((j.optJSONArray("files")?.length() ?: 0) > 0) return false
+        return File(j.optString("rom")).ext in EMBED_EXT
+    }
+
+    /** La ISO de un juego enlazado: la ruta original, la que se eligio en el juego, o buscada por nombre. */
+    fun linkedRom(game: GameApp): File? {
+        val j = readGameJson(game.sourceDir) ?: return null
+        val orig = File(j.optString("rom"))
+        if (orig.isFile) return orig
+        runCatching {
+            File(Environment.getExternalStorageDirectory(), "RaineyWrapper/rutas/${game.pkg}.txt").readText().trim()
+        }.getOrNull()?.let { File(it) }?.takeIf { it.isFile }?.let { return it }
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.add(Environment.getExternalStorageDirectory() to 0)
+        File("/storage").listFiles()?.filter { it.name != "emulated" && it.name != "self" }?.forEach { queue.add(it to 0) }
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 40000) {
+            val (dir, depth) = queue.removeFirst()
+            val list = dir.listFiles() ?: continue
+            for (f in list) {
+                seen++
+                if (f.isFile) {
+                    if (f.name.equals(orig.name, ignoreCase = true)) return f
+                } else if (depth < 5 && f.name != "Android" && !f.name.startsWith(".")) {
+                    queue.add(f to depth + 1)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun embeddedJson(game: GameApp, rom: File): String {
+        val j = readGameJson(game.sourceDir) ?: JSONObject()
+        val name = "rom." + rom.ext
+        j.put("rom", name).put("linked", false).put("files", org.json.JSONArray(listOf(name))).put("totalBytes", rom.length())
+        return j.toString(2)
+    }
+
+    /** El APK ya lleva la ISO dentro (no es un juego enlazado). */
+    fun hasIso(apk: File): Boolean = readGameJson(apk.path)?.let { !it.optBoolean("linked", false) } == true
+
+    fun isLinked(path: String): Boolean = readGameJson(path)?.optBoolean("linked", false) ?: true
+
+    fun isoFailed(context: Context, g: GameApp) =
+        context.getSharedPreferences("lib_iso", Context.MODE_PRIVATE).getBoolean(g.pkg + ":" + g.versionCode, false)
+
+    fun markIsoFailed(context: Context, g: GameApp) {
+        context.getSharedPreferences("lib_iso", Context.MODE_PRIVATE).edit().putBoolean(g.pkg + ":" + g.versionCode, true).apply()
+    }
+
     /** Rehace el APK del juego con el reproductor nuevo, conservando juego, guardado de datos, icono y firma. */
-    fun rebuild(context: Context, game: GameApp, status: (String, Float?) -> Unit): File {
-        val needed = File(game.sourceDir).length() * 2 + (150L shl 20)
+    fun rebuild(context: Context, game: GameApp, embed: Boolean = false, dirName: String = "update", status: (String, Float?) -> Unit): File {
+        val romFile: File? = if (embed) {
+            (linkedRom(game) ?: throw UserError(
+                "No encuentro la ISO de ${game.title}. Abre el juego una vez y elige la ISO, o ponla en la carpeta Download.",
+            )).also {
+                if (it.length() > 3_900_000_000L) throw UserError("La ISO pesa mas de 3,9 GB y no cabe dentro de un APK. El juego sigue enlazado.")
+            }
+        } else null
+        val needed = File(game.sourceDir).length() * 2 + (romFile?.length()?.times(2) ?: 0L) + (150L shl 20)
         val free = Converter.freeSpace(context)
         if (free < needed) {
             throw UserError("No hay espacio: actualizar ${game.title} necesita unos ${formatSize(needed)} y hay ${formatSize(free)} libres.")
         }
         status("Preparando ${game.title}…", null)
         val template = Converter.templateFile(context)
-        val dir = File(context.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
+        val dir = File(context.cacheDir, dirName).apply { deleteRecursively(); mkdirs() }
         val unsigned = File(dir, "unsigned.apk")
         val signed = File(dir, game.pkg + ".apk")
         ZipFile(game.sourceDir).use { old ->
@@ -140,13 +208,19 @@ object Library {
             while (entries.hasMoreElements()) {
                 val e: ZipEntry = entries.nextElement()
                 if (e.isDirectory) continue
-                if (e.name.startsWith(GAME_DIR)) {
+                if (romFile != null && e.name == GAME_DIR + "game.json") {
+                    spec.assets.add(ApkPatcher.Asset.ofBytes("game.json", embeddedJson(game, romFile).toByteArray()))
+                } else if (e.name.startsWith(GAME_DIR)) {
                     spec.assets.add(
                         ApkPatcher.Asset(e.name.removePrefix(GAME_DIR), e.size, e.method != ZipEntry.STORED) { old.getInputStream(e) },
                     )
                 } else if (ICON.matches(e.name)) {
                     spec.replace[e.name] = old.getInputStream(e).use { it.readBytes() }
                 }
+            }
+            if (romFile != null) {
+                val ext = romFile.ext
+                spec.assets.add(ApkPatcher.Asset("rom.$ext", romFile.length(), ext !in ALREADY_COMPRESSED) { romFile.inputStream() })
             }
             ApkPatcher.patch(template, unsigned, spec) { done, total ->
                 status("Actualizando ${game.title}… ${formatSize(done)} de ${formatSize(total)}", if (total > 0) done.toFloat() / total else null)
@@ -195,11 +269,19 @@ class LibraryActivity : GamepadActivity() {
         if (saving) return
         saving = true
         lifecycleScope.launch {
+            val isoTargets = mutableListOf<GameApp>()
             val n = withContext(Dispatchers.IO) {
                 var count = 0
                 runCatching {
                     for (g in Library.list(this@LibraryActivity)) {
                         if (!g.installed) continue
+                        if (Library.canEmbed(g)) {
+                            val s = g.saved
+                            val code = s?.let { packageManager.getPackageArchiveInfo(it.path, 0) }?.let { PackageInfoCompat.getLongVersionCode(it) }
+                            val ok = s != null && !Library.isLinked(s.path) && code != null && code >= g.versionCode
+                            if (!ok && !Library.isoFailed(this@LibraryActivity, g)) isoTargets += g
+                            continue
+                        }
                         val file = File(g.sourceDir)
                         if (file.length() > Library.AUTO_LIMIT) continue
                         val old = g.saved?.let { packageManager.getPackageArchiveInfo(it.path, 0) }?.let { PackageInfoCompat.getLongVersionCode(it) }
@@ -211,6 +293,7 @@ class LibraryActivity : GamepadActivity() {
             }
             saving = false
             if (n > 0 && !busy) render()
+            if (isoTargets.isNotEmpty() && !busy) makeIsoCopies(isoTargets)
         }
     }
 
@@ -360,12 +443,51 @@ class LibraryActivity : GamepadActivity() {
         }
     }
 
+    /** Prepara, para cada juego enlazado, una copia en /RaineyWrapper/juegos que lleva la ISO dentro (el juego instalado sigue liviano). */
+    private fun makeIsoCopies(list: List<GameApp>) {
+        if (busy) return
+        busy = true
+        statusText.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val notes = mutableListOf<String>()
+            for (g in list) {
+                var apk: File? = null
+                try {
+                    val made = withContext(Dispatchers.IO) {
+                        Library.rebuild(this@LibraryActivity, g, true, "update_iso") { t, _ -> runOnUiThread { statusText.text = "Copia con ISO: $t" } }
+                    }
+                    apk = made
+                    val ok = withContext(Dispatchers.IO) { Library.hasIso(made) && Library.saveCopy(this@LibraryActivity, made, g.pkg) }
+                    if (!ok) {
+                        Library.markIsoFailed(this@LibraryActivity, g)
+                        notes += "${g.title}: no pude preparar la copia con la ISO (no encuentro la ISO o falta espacio). Abre el juego y elige la ISO, o libera espacio, y toca Actualizar."
+                    }
+                } catch (e: Exception) {
+                    Library.markIsoFailed(this@LibraryActivity, g)
+                    notes += "${g.title}: ${e.message ?: e.javaClass.simpleName}"
+                } finally {
+                    withContext(Dispatchers.IO) { apk?.delete(); File(cacheDir, "update_iso").deleteRecursively() }
+                }
+            }
+            busy = false
+            render()
+            statusText.visibility = View.VISIBLE
+            if (notes.isEmpty()) {
+                statusText.text = "✓ Listo: la copia con la ISO dentro esta en /RaineyWrapper/juegos"
+            } else {
+                statusText.setTextColor(Palette.ERROR)
+                statusText.text = notes.joinToString("\n\n")
+            }
+        }
+    }
+
     private fun updateAll(games: List<GameApp>) {
         if (busy) return
         busy = true
         statusText.visibility = View.VISIBLE
         lifecycleScope.launch {
             val problems = mutableListOf<String>()
+            val notes = mutableListOf<String>()
             for (g in games) {
                 var apk: File? = null
                 try {
@@ -376,7 +498,23 @@ class LibraryActivity : GamepadActivity() {
                     val r = Installer.install(this@LibraryActivity, apk, g.pkg) { }
                     if (r is Installer.Result.Success) {
                         val built: File = apk!!
-                        if (g.saved != null || built.length() <= Library.AUTO_LIMIT) {
+                        if (Library.canEmbed(g)) {
+                            // El instalado queda enlazado (liviano); la copia para guardar/compartir lleva la ISO dentro.
+                            val src = GameApp(g.pkg, g.title, g.system, g.core, g.versionCode, built.path, true, g.saved)
+                            var iso: File? = null
+                            try {
+                                val made = withContext(Dispatchers.IO) {
+                                    Library.rebuild(this@LibraryActivity, src, true, "update_iso") { t, _ -> runOnUiThread { statusText.text = "Copia con ISO: $t" } }
+                                }
+                                iso = made
+                                val ok = withContext(Dispatchers.IO) { Library.hasIso(made) && Library.saveCopy(this@LibraryActivity, made, g.pkg) }
+                                if (!ok) notes += "${g.title}: instalado, pero no pude preparar la copia con la ISO (no encuentro la ISO o falta espacio)."
+                            } catch (e: Exception) {
+                                notes += "${g.title}: instalado, pero la copia con la ISO fallo: ${e.message ?: e.javaClass.simpleName}"
+                            } finally {
+                                withContext(Dispatchers.IO) { iso?.delete(); File(cacheDir, "update_iso").deleteRecursively() }
+                            }
+                        } else if (g.saved != null || built.length() <= Library.AUTO_LIMIT) {
                             statusText.text = "Guardando copia de ${g.title}…"
                             withContext(Dispatchers.IO) { Library.saveCopy(this@LibraryActivity, built, g.pkg) }
                         }
@@ -400,7 +538,7 @@ class LibraryActivity : GamepadActivity() {
                 statusText.text = problems.joinToString("\n\n")
             } else {
                 statusText.visibility = View.VISIBLE
-                statusText.text = "✓ Todo actualizado."
+                statusText.text = if (notes.isNotEmpty()) "✓ Actualizado.\n\n" + notes.joinToString("\n") else "✓ Todo actualizado."
             }
         }
     }
