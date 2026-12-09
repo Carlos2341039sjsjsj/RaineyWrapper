@@ -82,6 +82,11 @@ class GameActivity : ComponentActivity() {
         private const val PREF_MP_IP = "mp_server_ip"
         private const val PREF_MP_MAC = "mp_mac"
         private const val PREF_LITE = "lite_mode"
+        private const val PREF_REC = "rec_mode"
+        private const val PREF_REC_PREV_LITE = "rec_prev_lite"
+        private const val PREF_REC_PREV_FPS = "rec_prev_fps"
+        private const val PREF_REC_PREV_PANEL = "rec_prev_panel"
+        private const val PREF_REC_PREV_SUST = "rec_prev_sust"
         private const val PREF_SUSTAINED = "sustained_perf"
         private const val PREF_LITE_ASKED = "lite_asked"
         private const val PREF_GPU_TIER = "gpu_tier"
@@ -1272,7 +1277,7 @@ class GameActivity : ComponentActivity() {
             restartGame()
         }.takeIf { config.system == "wii" },
         GameMenu.Item({ "Estilo de controles: " + (overlay?.controlStyleName() ?: "") }) {
-            overlay?.let { it.setStyle((it.controlStyle + 1) % TouchOverlay.STYLE_COUNT) }
+            overlay?.let { it.setStyle(TouchOverlay.nextStyle(it.controlStyle)) }
             menu.refresh()
         },
             GameMenu.Item({ when {
@@ -1293,6 +1298,10 @@ class GameActivity : ComponentActivity() {
             prefs().edit().putBoolean(PREF_FPS, enabled).apply()
             fpsLabel?.visibility = if (enabled || perfPanelEnabled()) View.VISIBLE else View.GONE
             menu.refresh()
+        },
+        GameMenu.Item({ "Modo grabacion: " + (if (recMode()) "si (estable y liviano)" else "no") }) {
+            setRec(!recMode())
+            restartGame()
         },
         GameMenu.Item({ "Panel de rendimiento: " + (if (perfPanelEnabled()) "si" else "no") }) {
             val on = !perfPanelEnabled()
@@ -1557,7 +1566,7 @@ class GameActivity : ComponentActivity() {
 
     /** Aviso por bajon sostenido: dice la causa y, si hay algo que aflojar, un toque lo aplica. */
     private fun showPerfPill(v: PerfWatch.Verdict) {
-        if (perfPillCount >= 3) return
+        if (recMode() || perfPillCount >= 3) return
         perfPillCount++
         val fix = perfFix()
         val d = resources.displayMetrics.density
@@ -1626,7 +1635,7 @@ class GameActivity : ComponentActivity() {
 
     /** Aviso unico cuando la bateria esta baja; si se puede, un toque activa el modo ligero. */
     private fun batteryNotice() {
-        if (batteryWarned) return
+        if (recMode() || batteryWarned) return
         val (pct, charging) = batteryInfo()
         if (pct !in 0..15 || charging) return
         batteryWarned = true
@@ -2204,6 +2213,31 @@ class GameActivity : ComponentActivity() {
         Toast.makeText(this, "El renderizador elegido no arranco. Volvi a Auto.", Toast.LENGTH_LONG).show()
     }
 
+    // --- modo grabacion ------------------------------------------------------
+    private fun recMode() = prefs().getBoolean(PREF_REC, false)
+
+    /**
+     * Modo grabacion: la configuracion mas estable y liviana para grabar la pantalla del telefono. Activa el modo ligero
+     * (resolucion 1x y presets de rendimiento), el rendimiento sostenido (menos subidas y bajadas por calor) y oculta
+     * medidores y avisos para que no salgan en el video. Al desactivarlo vuelve a como estaba.
+     */
+    private fun setRec(on: Boolean) {
+        val canLite = config.system in listOf("psp", "wii", "gamecube", "gc", "3ds", "nds", "n64", "ps2")
+        val p = prefs()
+        if (on) {
+            p.edit().putBoolean(PREF_REC_PREV_LITE, liteMode()).putBoolean(PREF_REC_PREV_FPS, fpsCounterEnabled())
+                .putBoolean(PREF_REC_PREV_PANEL, perfPanelEnabled()).putBoolean(PREF_REC_PREV_SUST, sustained()).commit()
+            if (canLite) setLite(true)
+            p.edit().putBoolean(PREF_REC, true).putBoolean(PREF_FPS, false).putBoolean(PREF_PERF_PANEL, false)
+                .putBoolean(PREF_SUSTAINED, true).commit()
+        } else {
+            if (canLite) setLite(p.getBoolean(PREF_REC_PREV_LITE, false))
+            p.edit().putBoolean(PREF_REC, false).putBoolean(PREF_FPS, p.getBoolean(PREF_REC_PREV_FPS, false))
+                .putBoolean(PREF_PERF_PANEL, p.getBoolean(PREF_REC_PREV_PANEL, false))
+                .putBoolean(PREF_SUSTAINED, p.getBoolean(PREF_REC_PREV_SUST, false)).commit()
+        }
+    }
+
     /** Modo ligero = presets de rendimiento ya existentes: PSP "Rendimiento" o Dolphin "Rendimiento", resolucion 1x. */
     private fun setLite(on: Boolean) {
         val e = prefs().edit().putBoolean(PREF_LITE, on)
@@ -2223,6 +2257,7 @@ class GameActivity : ComponentActivity() {
     private var liteRestarting = false
 
     private fun offerLiteMode(next: () -> Unit) {
+        if (recMode()) { next(); return }
         if (config.system !in listOf("psp", "wii", "gamecube", "gc", "3ds", "nds", "n64")) { next(); return }
         if (prefs().getBoolean(PREF_LITE_ASKED, false)) { rememberGpuTier(); next(); return }
         lifecycleScope.launch {
@@ -2408,7 +2443,7 @@ class GameActivity : ComponentActivity() {
 
     /** First launch of a linked game: offer to keep a single copy inside the app. Asked once per source file. */
     private fun offerMoveGame() {
-        if (isFinishing || isDestroyed) return
+        if (isFinishing || isDestroyed || recMode()) return
         if (!canMoveGame()) return
         if (prefs().getString(PREF_ASKED_MOVE, null) == config.rom) return
         prefs().edit().putString(PREF_ASKED_MOVE, config.rom).apply()
