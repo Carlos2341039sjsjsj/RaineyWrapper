@@ -689,7 +689,7 @@ class GameActivity : ComponentActivity() {
             }
             return
         }
-        if (config.linked && !File(config.rom).exists()) {
+        if (config.linked && movedFile() == null && !File(config.rom).exists()) {
             showMissingRom()
             return
         }

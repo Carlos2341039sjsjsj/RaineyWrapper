@@ -803,7 +803,7 @@ class TouchOverlay(
         val pro = controlStyle == 6 && layout.leftStick
         for (stick in sticks) {
             if (stick.right) {
-                if (wiiu) { stick.r = mainR * 0.75f; stick.cx = w - margin - mainR; stick.cy = mainCy }
+                if (wiiu) { stick.r = mainR * (if (pro) 0.7f else 0.75f); stick.cx = w - margin - mainR; stick.cy = mainCy }
                 else { stick.r = upperR; stick.cx = w - margin - mainR; stick.cy = upperCy }
             } else {
                 if (pro) { stick.r = upperR; stick.cx = mainCx; stick.cy = upperCy }
@@ -817,10 +817,10 @@ class TouchOverlay(
         }
         if (layout.noDpad) { dpadR = 0f; dpadCx = -10000f }
 
-        val faceR = unit * 0.62f
+        val faceR = unit * (if (pro && wiiu) 0.52f else 0.62f)
         val faceCx = w - margin - mainR
-        val faceCy = if (wiiu) upperCy else mainCy
-        val faceScale = if (wiiu) mainR * 0.95f else mainR * 1.15f
+        val faceCy = if (pro && wiiu) upperCy + unit * 0.55f else if (wiiu) upperCy else mainCy
+        val faceScale = if (pro && wiiu) mainR * 1.35f else if (wiiu) mainR * 0.95f else mainR * 1.15f
         for (f in layout.face) {
             val cx = faceCx + f.x * faceScale
             val cy = faceCy + f.y * faceScale
@@ -850,7 +850,14 @@ class TouchOverlay(
         val pw = unit * (if (controlStyle == 3) 1.0f else 1.5f)
         val ph = unit * 0.6f
         val by = h - margin - ph
-        if (controlStyle == 5 && !webLayout) {
+        if (controlStyle == 6 && !webLayout) {
+            // Switch: tres botones redondos chicos abajo al centro: SELECT (−), menu y START (+).
+            val d = unit * 0.8f
+            val cyb = h - margin - d / 2
+            controls += Control(layout.selectLabel, layout.selectKey, RectF(w / 2f - d * 1.6f - d / 2, cyb - d / 2, w / 2f - d * 1.6f + d / 2, cyb + d / 2), false)
+            controls += Control("☰", MENU, RectF(w / 2f - d / 2, cyb - d / 2, w / 2f + d / 2, cyb + d / 2), false)
+            controls += Control(layout.startLabel, layout.startKey, RectF(w / 2f + d * 1.6f - d / 2, cyb - d / 2, w / 2f + d * 1.6f + d / 2, cyb + d / 2), false)
+        } else if (controlStyle == 5 && !webLayout) {
             // SELECT y START redondos arriba al centro; el menu, chico entre los dos.
             val d = unit * 1.0f
             val ty = margin + d / 2
@@ -925,6 +932,27 @@ class TouchOverlay(
                 tint.color = Color.argb(150, 255, 255, 255)
                 canvas.drawCircle(dpadCx, dpadCy, arm * 0.38f, tint)
             }
+            6 -> { // Switch: cruz blanca con flechas grises
+                val arm = dpadR * 0.34f
+                val len = dpadR * 0.98f
+                pathA.reset(); pathB.reset()
+                pathA.addRoundRect(RectF(dpadCx - len, dpadCy - arm, dpadCx + len, dpadCy + arm), arm * 0.55f, arm * 0.55f, android.graphics.Path.Direction.CW)
+                pathB.addRoundRect(RectF(dpadCx - arm, dpadCy - len, dpadCx + arm, dpadCy + len), arm * 0.55f, arm * 0.55f, android.graphics.Path.Direction.CW)
+                pathA.op(pathB, android.graphics.Path.Op.UNION)
+                tint.color = Color.argb(228, 246, 246, 250)
+                canvas.drawPath(pathA, tint)
+                canvas.drawPath(pathA, ringStyle(Color.argb(210, 255, 255, 255), 3f))
+                text.textSize = dpadR * 0.28f
+                for ((t, key) in dirs) {
+                    val (label, dx, dy) = t
+                    if (isPressed(key)) {
+                        tint.color = Color.argb(120, 120, 124, 136)
+                        canvas.drawCircle(dpadCx + dx * 1.1f, dpadCy + dy * 1.1f, arm * 0.8f, tint)
+                    }
+                    text.color = Color.rgb(125, 128, 138)
+                    canvas.drawText(label, dpadCx + dx * 1.1f, dpadCy + dy * 1.1f + text.textSize / 3, text)
+                }
+            }
             4 -> { // PS2: una cruz oscura con relieve
                 val arm = dpadR * 0.36f
                 val len = dpadR * 0.98f
@@ -989,6 +1017,15 @@ class TouchOverlay(
                     canvas.drawCircle(kx, ky, stick.r * 0.4f, tint)
                 }
                 canvas.drawCircle(kx, ky, stick.r * 0.4f, ringStyle(Color.argb(230, 255, 255, 255), 3f))
+            }
+            6 -> { // Switch / GameSir: base blanca translucida y tapa blanca con aro gris
+                tint.color = Color.argb(70, 255, 255, 255)
+                canvas.drawCircle(stick.cx, stick.cy, stick.r, tint)
+                canvas.drawCircle(stick.cx, stick.cy, stick.r, ringStyle(Color.argb(210, 255, 255, 255), 3f))
+                tint.color = Color.argb(if (active) 255 else 232, 246, 246, 250)
+                canvas.drawCircle(kx, ky, stick.r * 0.42f, tint)
+                canvas.drawCircle(kx, ky, stick.r * 0.42f, ringStyle(Color.argb(235, 255, 255, 255), 3f))
+                canvas.drawCircle(kx, ky, stick.r * 0.17f, ringStyle(Color.argb(235, 125, 128, 138), 3f))
             }
             2 -> {
                 tint.color = Color.argb(70, 255, 255, 255)
@@ -1079,7 +1116,7 @@ class TouchOverlay(
             return
         }
         var label = if (face) faceLabel(c.label) else c.label
-        if (controlStyle == 3 && !face) {
+        if ((controlStyle == 3 || controlStyle == 6) && !face) {
             if (label == "SELECT") label = "−"
             if (label == "START") label = "+"
         }
@@ -1087,7 +1124,7 @@ class TouchOverlay(
         val rr = c.rect.height() / 2
         var textCol = Color.WHITE
         fun shape(p: Paint) {
-            if (face || controlStyle == 5) canvas.drawOval(c.rect, p) else canvas.drawRoundRect(c.rect, rr, rr, p)
+            if (face || controlStyle == 5 || controlStyle == 6) canvas.drawOval(c.rect, p) else canvas.drawRoundRect(c.rect, rr, rr, p)
         }
         when (controlStyle) {
             1 -> { // anillo hueco de color, letra de color (pildoras blancas)
@@ -1098,10 +1135,12 @@ class TouchOverlay(
                 shape(ringStyle(withAlpha(accent, 235), 4f))
                 textCol = accent
             }
-            2 -> { // circulo grande relleno teñido, borde claro, letra blanca
-                tint.color = if (face) withAlpha(accent, if (pressed) 200 else 120) else Color.argb(if (pressed) 150 else 85, 255, 255, 255)
+            2, 6 -> { // circulo grande relleno teñido, borde claro, letra blanca
+                tint.color = if (controlStyle == 6) Color.argb(if (pressed) 255 else 228, 246, 246, 250)
+                    else if (face) withAlpha(accent, if (pressed) 200 else 120) else Color.argb(if (pressed) 150 else 85, 255, 255, 255)
                 shape(tint)
                 shape(ringStyle(Color.argb(210, 255, 255, 255), 3f))
+                if (controlStyle == 6) textCol = Color.rgb(125, 128, 138)
             }
             4 -> { // PS2: boton oscuro con relieve; simbolo de color en los de cara
                 val light = if (pressed) Color.rgb(150, 154, 165) else Color.rgb(98, 102, 112)
@@ -1135,7 +1174,7 @@ class TouchOverlay(
             }
         }
         text.color = textCol
-        text.textSize = c.rect.height() * if (face) 0.45f else if (controlStyle == 5) 0.27f else 0.42f
+        text.textSize = c.rect.height() * if (face) 0.45f else if (controlStyle == 5 || controlStyle == 6) 0.27f else 0.42f
         canvas.drawText(label, c.rect.centerX(), c.rect.centerY() + text.textSize / 3, text)
     }
 
