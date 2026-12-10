@@ -1256,8 +1256,8 @@ class GameActivity : ComponentActivity() {
             prefs().edit().putInt(PREF_3DS_CLOCK, (azaharClock() + 1) % 4).commit()
             restartGame()
         }.takeIf { config.system == "3ds" },
-        GameMenu.Item({ "3DS rendimiento: " + (if (prefs().getBoolean(PREF_3DS_PERF, false)) "alto" else "normal") }) {
-            prefs().edit().putBoolean(PREF_3DS_PERF, !prefs().getBoolean(PREF_3DS_PERF, false)).commit()
+        GameMenu.Item({ "3DS rendimiento: " + (if (azaharPerf()) "alto" else "normal") }) {
+            prefs().edit().putBoolean(PREF_3DS_PERF, !azaharPerf()).commit()
             restartGame()
         }.takeIf { config.system == "3ds" },
         GameMenu.Item({ "N64 optimizacion: " + (N64Options.levels().getOrNull(n64Level())?.label ?: "-") }) {
@@ -1563,7 +1563,7 @@ class GameActivity : ComponentActivity() {
             return null
         }
         if (config.system == "3ds") {
-            val perfOn = prefs().getBoolean(PREF_3DS_PERF, false)
+            val perfOn = azaharPerf()
             if (!perfOn && azaharTex() != 0) {
                 return "quitar el filtro de texturas y reiniciar" to { prefs().edit().putInt(PREF_3DS_TEX, 0).commit(); restartGame() }
             }
@@ -2136,7 +2136,14 @@ class GameActivity : ComponentActivity() {
 
     private fun azaharRes() = prefs().getInt(PREF_3DS_RES, 0).coerceIn(0, 3)
 
-    private fun azaharClock() = prefs().getInt(PREF_3DS_CLOCK, 0).coerceIn(0, 3)
+    /** 3DS: 0 = 100%, 1 = 80%, 2 = 70%, 3 = 60%. Los juegos pesados conocidos (Luigi's Mansion) arrancan al 70% la primera vez. */
+    private fun azaharClock() = prefs().getInt(PREF_3DS_CLOCK, if (config.title.lowercase().contains("luigi")) 2 else 0).coerceIn(0, 3)
+
+    /**
+     * Preset de rendimiento de la 3DS (multiplicacion de shaders rapida, sin filtro de texturas). Si la persona no lo
+     * eligio, se activa solo en GPUs de nivel bajo o medio (0 a 2), donde la 3DS necesita todo el margen posible.
+     */
+    private fun azaharPerf() = prefs().getBoolean(PREF_3DS_PERF, gpuTier() in 0..2)
 
     private fun azaharOld() = prefs().getBoolean("azahar_old3ds", false)
 
@@ -2192,10 +2199,12 @@ class GameActivity : ComponentActivity() {
         )
         if (dsOne() in 1..2) v += Variable("citra_swap_screen", if (dsOne() == 1) "Top Screen" else "Bottom Screen")
         v += Variable("citra_use_disk_shader_cache", "enabled")
-        if (!litePlusWeak() && !prefs().getBoolean(PREF_3DS_PERF, false)) azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
+        if (!litePlusWeak() && !azaharPerf()) azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
+        // El stick derecho solo mueve el stick C (si tambien moviera el puntero tactil, estorbaria en la pantalla de abajo).
+        v += Variable("citra_analog_function", "C-Stick")
         v += Variable("citra_audio_emulation", "hle")
         if (azaharOld()) v += Variable("citra_is_new_3ds", "Original 3DS")
-        val perf = prefs().getBoolean(PREF_3DS_PERF, false)
+        val perf = azaharPerf()
         v += Variable("citra_resolution_factor", azaharResLabel())
         azaharClockValue()?.let { v += Variable("citra_cpu_clock_percentage", it) }
         if (perf) {

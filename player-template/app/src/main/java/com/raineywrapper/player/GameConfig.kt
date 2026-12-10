@@ -64,14 +64,14 @@ data class GameConfig(
             queue.add(android.os.Environment.getExternalStorageDirectory() to 0)
             File("/storage").listFiles()?.filter { it.name != "emulated" && it.name != "self" }?.forEach { queue.add(it to 0) }
             var seen = 0
-            while (queue.isNotEmpty() && seen < 40000) {
+            while (queue.isNotEmpty() && seen < 300000) {
                 val (dir, depth) = queue.removeFirst()
                 val list = dir.listFiles() ?: continue
                 for (f in list) {
                     seen++
                     if (f.isFile) {
                         if (f.name.equals(name, ignoreCase = true)) return f.absolutePath
-                    } else if (depth < 5 && f.name != "Android" && !f.name.startsWith(".")) {
+                    } else if (depth < 5 && f.name != "Android" && f.name != "DCIM" && f.name != "Pictures" && f.name != "Movies" && f.name != "Music" && !f.name.startsWith(".")) {
                         queue.add(f to depth + 1)
                     }
                 }

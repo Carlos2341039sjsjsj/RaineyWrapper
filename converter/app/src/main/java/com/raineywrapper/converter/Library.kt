@@ -141,14 +141,14 @@ object Library {
         queue.add(Environment.getExternalStorageDirectory() to 0)
         File("/storage").listFiles()?.filter { it.name != "emulated" && it.name != "self" }?.forEach { queue.add(it to 0) }
         var seen = 0
-        while (queue.isNotEmpty() && seen < 40000) {
+        while (queue.isNotEmpty() && seen < 300000) {
             val (dir, depth) = queue.removeFirst()
             val list = dir.listFiles() ?: continue
             for (f in list) {
                 seen++
                 if (f.isFile) {
                     if (f.name.equals(orig.name, ignoreCase = true)) return f
-                } else if (depth < 5 && f.name != "Android" && !f.name.startsWith(".")) {
+                } else if (depth < 5 && f.name != "Android" && f.name != "DCIM" && f.name != "Pictures" && f.name != "Movies" && f.name != "Music" && !f.name.startsWith(".")) {
                     queue.add(f to depth + 1)
                 }
             }
@@ -170,6 +170,17 @@ object Library {
 
     fun isoFailed(context: Context, g: GameApp) =
         context.getSharedPreferences("lib_iso", Context.MODE_PRIVATE).getBoolean(g.pkg + ":" + g.versionCode, false)
+
+    fun clearIsoFailed(context: Context, g: GameApp) {
+        context.getSharedPreferences("lib_iso", Context.MODE_PRIVATE).edit().remove(g.pkg + ":" + g.versionCode).apply()
+    }
+
+    /** Recuerda la ISO elegida a mano para este juego. */
+    fun saveIsoPath(g: GameApp, path: String) {
+        val f = File(Environment.getExternalStorageDirectory(), "RaineyWrapper/rutas/${g.pkg}.txt")
+        f.parentFile?.mkdirs()
+        f.writeText(path)
+    }
 
     fun markIsoFailed(context: Context, g: GameApp) {
         context.getSharedPreferences("lib_iso", Context.MODE_PRIVATE).edit().putBoolean(g.pkg + ":" + g.versionCode, true).apply()
@@ -252,13 +263,14 @@ class LibraryActivity : GamepadActivity() {
             setBackgroundColor(Color.rgb(22, 11, 13))
             addView(content)
         }
+        statusText = label("", 13f, Palette.SUBTLE)
         setContentView(scroll)
         applyBackground()
     }
 
     override fun onResume() {
         super.onResume()
-        if (!busy) render()
+        if (!busy) { statusText.visibility = View.GONE; render() }
         autoSave()
     }
 
@@ -292,7 +304,7 @@ class LibraryActivity : GamepadActivity() {
                 count
             }
             saving = false
-            if (n > 0 && !busy) render()
+            if (n > 0 && !busy) { statusText.visibility = View.GONE; render() }
             if (isoTargets.isNotEmpty() && !busy) makeIsoCopies(isoTargets)
         }
     }
@@ -318,12 +330,64 @@ class LibraryActivity : GamepadActivity() {
         }
     }
 
+    private var pickFor: GameApp? = null
+    private val pickIso = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        val g = pickFor ?: return@registerForActivityResult
+        pickFor = null
+        if (uri == null) return@registerForActivityResult
+        val path = isoPathFromUri(uri)
+        if (path == null || !File(path).isFile) {
+            statusText.visibility = View.VISIBLE
+            statusText.setTextColor(Palette.ERROR)
+            statusText.text = "No pude leer la ruta de ese archivo. Elige la ISO desde el almacenamiento interno (carpeta Download, ps2...)."
+            return@registerForActivityResult
+        }
+        Library.saveIsoPath(g, path)
+        Library.clearIsoFailed(this, g)
+        makeIsoCopies(listOf(g))
+    }
+
+    private fun isoPathFromUri(uri: Uri): String? {
+        try {
+            if (uri.authority == "com.android.externalstorage.documents") {
+                val parts = android.provider.DocumentsContract.getDocumentId(uri).split(":", limit = 2)
+                if (parts.size != 2) return null
+                val base = if (parts[0] == "primary") Environment.getExternalStorageDirectory().path else "/storage/" + parts[0]
+                return base + "/" + parts[1]
+            }
+            if (uri.authority == "com.android.providers.downloads.documents") {
+                val id = android.provider.DocumentsContract.getDocumentId(uri)
+                if (id.startsWith("raw:")) return id.removePrefix("raw:")
+            }
+            contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { c ->
+                if (c.moveToFirst()) return c.getString(0)
+            }
+        } catch (_: Exception) {
+        }
+        return null
+    }
+
+    private var renderJob: kotlinx.coroutines.Job? = null
+    private var embeddable: Set<String> = emptySet()
+
+    /** Lee la lista fuera del hilo principal (abrir APKs grandes bloqueaba la pantalla) y despues la dibuja. */
     private fun render() {
+        renderJob?.cancel()
+        renderJob = lifecycleScope.launch {
+            val data = withContext(Dispatchers.IO) {
+                val list = Library.list(this@LibraryActivity)
+                list to list.filter { it.installed && Library.canEmbed(it) }.map { it.pkg }.toSet()
+            }
+            embeddable = data.second
+            draw(data.first)
+        }
+    }
+
+    private fun draw(games: List<GameApp>) {
         content.removeAllViews()
         content.addView(label("Mis juegos", 26f))
         content.addView(label("Los juegos que creas aparecen aqui y se guarda una copia: puedes borrarlos del telefono y volver a instalarlos cuando quieras. Al actualizar RaineyWrapper, tocas Actualizar y se rehacen sin perder el juego ni tus partidas.", 13f, Palette.SUBTLE).apply { setPadding(0, dp(2), 0, dp(12)) })
 
-        val games = Library.list(this)
         val old = games.filter { Library.outdated(this, it) }
 
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -335,7 +399,13 @@ class LibraryActivity : GamepadActivity() {
         for (i in 0 until top.childCount) (top.getChildAt(i) as? android.widget.Button)?.let { compact(it) }
         content.addView(top)
 
-        statusText = label("", 13f, Palette.SUBTLE).apply { setPadding(0, dp(10), 0, dp(4)); visibility = View.GONE }
+        // El dibujo es asincrono: el mensaje que algun proceso puso mientras tanto se conserva.
+        val prev = statusText
+        statusText = label(prev.text.toString(), 13f, Palette.SUBTLE).apply {
+            setPadding(0, dp(10), 0, dp(4))
+            visibility = prev.visibility
+            setTextColor(prev.currentTextColor)
+        }
         content.addView(statusText)
 
         if (games.isEmpty()) {
@@ -399,11 +469,16 @@ class LibraryActivity : GamepadActivity() {
         for (i in 0 until buttons.childCount) (buttons.getChildAt(i) as? android.widget.Button)?.let { compact(it) }
         box.addView(buttons)
         if (g.installed) {
-            val extra = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
+            val extra = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
             val b = if (g.saved == null) button("Guardar copia (${formatSize(File(g.sourceDir).length())})") { saveNow(g) }
             else button("Quitar copia guardada") { Library.removeCopy(g.pkg); render() }
             compact(b)
             extra.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
+            if (g.pkg in embeddable) {
+                val pb = button("Elegir la ISO de este juego") { pickFor = g; pickIso.launch(arrayOf("*/*")) }
+                compact(pb)
+                extra.addView(pb, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { topMargin = dp(6) })
+            }
             box.addView(extra)
         }
         return box.apply {
@@ -419,6 +494,7 @@ class LibraryActivity : GamepadActivity() {
         lifecycleScope.launch {
             val r = runCatching { Installer.install(this@LibraryActivity, File(g.sourceDir), g.pkg) { } }
             busy = false
+            statusText.visibility = View.GONE
             render()
             val failure = r.exceptionOrNull()?.message ?: (r.getOrNull() as? Installer.Result.Failure)?.message
             if (failure != null) {
@@ -495,10 +571,11 @@ class LibraryActivity : GamepadActivity() {
                         Library.rebuild(this@LibraryActivity, g) { t, _ -> runOnUiThread { statusText.text = t } }
                     }
                     statusText.text = "Instalando ${g.title}…"
+                    val isoCapable = withContext(Dispatchers.IO) { Library.canEmbed(g) }
                     val r = Installer.install(this@LibraryActivity, apk, g.pkg) { }
                     if (r is Installer.Result.Success) {
                         val built: File = apk!!
-                        if (Library.canEmbed(g)) {
+                        if (isoCapable) {
                             // El instalado queda enlazado (liviano); la copia para guardar/compartir lleva la ISO dentro.
                             val src = GameApp(g.pkg, g.title, g.system, g.core, g.versionCode, built.path, true, g.saved)
                             var iso: File? = null

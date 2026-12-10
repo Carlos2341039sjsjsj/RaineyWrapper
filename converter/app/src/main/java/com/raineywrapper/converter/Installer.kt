@@ -8,7 +8,9 @@ import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.os.Build
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.resume
 
@@ -21,7 +23,11 @@ object Installer {
         class Failure(val message: String) : Result()
     }
 
-    suspend fun install(context: Context, apk: File, packageName: String, onProgress: (Float) -> Unit): Result {
+    /** Copia el APK a la sesion de instalacion fuera del hilo principal (un APK de 1 GB congelaba la app). */
+    suspend fun install(context: Context, apk: File, packageName: String, onProgress: (Float) -> Unit): Result =
+        withContext(Dispatchers.IO) { installImpl(context, apk, packageName, onProgress) }
+
+    private suspend fun installImpl(context: Context, apk: File, packageName: String, onProgress: (Float) -> Unit): Result {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(packageName)
