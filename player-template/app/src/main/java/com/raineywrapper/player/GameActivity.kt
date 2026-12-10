@@ -83,6 +83,7 @@ class GameActivity : ComponentActivity() {
         private const val PREF_MP_MAC = "mp_mac"
         private const val PREF_LITE = "lite_mode"
         private const val PREF_REC = "rec_mode"
+        private const val PREF_TILT = "tilt_mode"
         private const val PREF_REC_PREV_LITE = "rec_prev_lite"
         private const val PREF_REC_PREV_FPS = "rec_prev_fps"
         private const val PREF_REC_PREV_PANEL = "rec_prev_panel"
@@ -274,6 +275,7 @@ class GameActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        startTilt()
         if (redirected || retroView != null || starting) return
         if (launcherState == 0) {
             if (prefs().getBoolean(PREF_SKIP_LAUNCHER, false)) {
@@ -778,6 +780,8 @@ class GameActivity : ComponentActivity() {
         startedN64 = n64Level()
         startedPspBackend = pspBackend()
         startedAzaharApi = azaharApi()
+        // Avisa al nucleo de que hay sensores (antes de cargar el juego): la 3DS pide el giroscopio al arrancar.
+        if (config.system == "3ds") com.swordfish.libretrodroid.LibretroDroid.setRaineySensors(0f, 0f, -1f, 0f, 0f, 0f)
             startedWiiController = wiiController()
             variables = coreVariables(config.system) +
                 listOfNotNull(InternalResolution.levels(config.system).getOrNull(startedResolution)?.variable) + (if (config.system == "psp") PpssppMultiplayer.levels().getOrNull(startedMultiplayer)?.variables.orEmpty() else emptyList()) + (if (config.system == "psp") PpssppGraphics.levels().getOrNull(startedPspGfx)?.variables.orEmpty() else emptyList()) + (if (config.system == "n64") N64Options.levels().getOrNull(startedN64)?.variables.orEmpty() else emptyList()) + (if (config.system == "psp") PspFrameskip.levels().getOrNull(startedPspFs)?.variables.orEmpty() else emptyList()) + (if (config.system in listOf("wii", "gamecube", "gc")) dolphinClockVars() else emptyList()) + modTextureVariables() + pspBackendVariables() + (if (config.system == "psp" && prefs().getBoolean(PREF_PSP_CHEATS, false)) listOf(Variable("ppsspp_cheats", "enabled")) else emptyList()) + (if (config.system in listOf("wii", "gamecube", "gc")) DolphinOptimize.levels().getOrNull(startedDolphin)?.variables.orEmpty() else emptyList())
@@ -1012,6 +1016,7 @@ class GameActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        stopTilt()
         perfWatch?.summary()
         // A normal pause means the chosen backend didn't crash the start.
         prefs().edit().putBoolean(PREF_BACKEND_TRIAL, false).apply()
@@ -1255,6 +1260,10 @@ class GameActivity : ComponentActivity() {
         GameMenu.Item({ "3DS reloj CPU: " + listOf("100% (normal)", "80%", "70%", "60%")[azaharClock()] }) {
             prefs().edit().putInt(PREF_3DS_CLOCK, (azaharClock() + 1) % 4).commit()
             restartGame()
+        }.takeIf { config.system == "3ds" },
+        GameMenu.Item({ "3DS inclinacion: " + listOf("telefono", "telefono (invertida)", "apagada")[tiltMode()] }) {
+            prefs().edit().putInt(PREF_TILT, (tiltMode() + 1) % 3).commit()
+            applyTilt()
         }.takeIf { config.system == "3ds" },
         GameMenu.Item({ "3DS rendimiento: " + (if (azaharPerf()) "alto" else "normal") }) {
             prefs().edit().putBoolean(PREF_3DS_PERF, !azaharPerf()).commit()
@@ -2146,6 +2155,74 @@ class GameActivity : ComponentActivity() {
     private fun azaharPerf() = prefs().getBoolean(PREF_3DS_PERF, gpuTier() in 0..2)
 
     private fun azaharOld() = prefs().getBoolean("azahar_old3ds", false)
+
+    // --- inclinacion de la 3DS con los sensores del telefono ------------------
+    /** 0 = telefono, 1 = telefono con los ejes invertidos, 2 = apagada. */
+    private fun tiltMode() = prefs().getInt(PREF_TILT, 0).coerceIn(0, 2)
+
+    private var tiltMgr: android.hardware.SensorManager? = null
+    private var tiltListener: android.hardware.SensorEventListener? = null
+    private val tiltAcc = FloatArray(3)
+    private val tiltGyr = FloatArray(3)
+
+    private fun startTilt() {
+        if (!this::config.isInitialized || config.system != "3ds" || tiltListener != null) return
+        val lib = com.swordfish.libretrodroid.LibretroDroid
+        if (tiltMode() == 2) {
+            lib.setRaineySensors(0f, 0f, -1f, 0f, 0f, 0f)
+            return
+        }
+        val mgr = getSystemService(SENSOR_SERVICE) as? android.hardware.SensorManager ?: return
+        val acc = mgr.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) ?: return
+        val gyr = mgr.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE)
+        tiltAcc.fill(0f)
+        tiltGyr.fill(0f)
+        val l = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(e: android.hardware.SensorEvent) {
+                @Suppress("DEPRECATION") val rot = windowManager.defaultDisplay.rotation
+                val x = e.values[0]
+                val y = e.values[1]
+                val z = e.values[2]
+                // Ejes del telefono -> ejes de la pantalla en horizontal.
+                val sx: Float
+                val sy: Float
+                when (rot) {
+                    android.view.Surface.ROTATION_90 -> { sx = -y; sy = x }
+                    android.view.Surface.ROTATION_180 -> { sx = -x; sy = -y }
+                    android.view.Surface.ROTATION_270 -> { sx = y; sy = -x }
+                    else -> { sx = x; sy = y }
+                }
+                val dst = if (e.sensor.type == android.hardware.Sensor.TYPE_ACCELEROMETER) tiltAcc else tiltGyr
+                dst[0] = sx
+                dst[1] = sy
+                dst[2] = z
+                val inv = if (tiltMode() == 1) -1f else 1f
+                val g = 9.80665f
+                // Ejes de la 3DS: giro de 180 grados sobre el eje X de la pantalla (reposo plano = 0, 0, -1 g).
+                lib.setRaineySensors(
+                    inv * tiltAcc[0] / g, -inv * tiltAcc[1] / g, -tiltAcc[2] / g,
+                    inv * tiltGyr[0], -inv * tiltGyr[1], -tiltGyr[2],
+                )
+            }
+
+            override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+        }
+        tiltListener = l
+        tiltMgr = mgr
+        mgr.registerListener(l, acc, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+        if (gyr != null) mgr.registerListener(l, gyr, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+    }
+
+    private fun stopTilt() {
+        tiltListener?.let { tiltMgr?.unregisterListener(it) }
+        tiltListener = null
+        tiltMgr = null
+    }
+
+    private fun applyTilt() {
+        stopTilt()
+        startTilt()
+    }
 
     private var hintSession: android.os.PerformanceHintManager.Session? = null
     private var hintTried = false

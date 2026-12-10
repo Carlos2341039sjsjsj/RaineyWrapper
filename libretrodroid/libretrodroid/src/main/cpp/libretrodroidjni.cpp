@@ -317,6 +317,21 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_onSurfaceC
     LibretroDroid::getInstance().onSurfaceCreated();
 }
 
+extern "C" void raineySetSensors(float ax, float ay, float az, float gx, float gy, float gz);
+
+JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setRaineySensors(
+    JNIEnv* env,
+    jclass obj,
+    jfloat ax,
+    jfloat ay,
+    jfloat az,
+    jfloat gx,
+    jfloat gy,
+    jfloat gz
+) {
+    raineySetSensors(ax, ay, az, gx, gy, gz);
+}
+
 JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_onMotionEvent(
     JNIEnv* env,
     jclass obj,

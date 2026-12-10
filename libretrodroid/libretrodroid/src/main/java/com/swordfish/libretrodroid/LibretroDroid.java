@@ -136,6 +136,9 @@ public class LibretroDroid {
     public static native void changeDisk(int index);
 
     public static native void onMotionEvent(int port, int motionSource, float xAxis, float yAxis);
+
+    /** Valores de los sensores para el nucleo: acelerometro en g y giroscopio en rad/s (ejes de la consola). */
+    public static native void setRaineySensors(float ax, float ay, float az, float gx, float gy, float gz);
     public static native void onTouchEvent(float xAxis, float yAxis);
 
     public static native void onKeyEvent(int port, int action, int keyCode);

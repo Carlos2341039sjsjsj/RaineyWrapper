@@ -32,6 +32,39 @@
 #include "vfs/vfs.h"
 #include "microphone/microphoneinterface.h"
 
+#include <atomic>
+
+// Sensores de movimiento (inclinacion de la 3DS): la app los alimenta con los sensores del telefono.
+static std::atomic<float> gRaineySensors[6] = {};
+static std::atomic<bool> gRaineySensorsActive{false};
+
+static bool raineySetSensorState(unsigned port, enum retro_sensor_action action, unsigned rate) {
+    switch (action) {
+        case RETRO_SENSOR_ACCELEROMETER_ENABLE:
+        case RETRO_SENSOR_GYROSCOPE_ENABLE:
+            return true;
+        case RETRO_SENSOR_ACCELEROMETER_DISABLE:
+        case RETRO_SENSOR_GYROSCOPE_DISABLE:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static float raineyGetSensorInput(unsigned port, unsigned id) {
+    return id < 6 ? gRaineySensors[id].load() : 0.0f;
+}
+
+extern "C" void raineySetSensors(float ax, float ay, float az, float gx, float gy, float gz) {
+    gRaineySensors[0].store(ax);
+    gRaineySensors[1].store(ay);
+    gRaineySensors[2].store(az);
+    gRaineySensors[3].store(gx);
+    gRaineySensors[4].store(gy);
+    gRaineySensors[5].store(gz);
+    gRaineySensorsActive.store(true);
+}
+
 void Environment::initialize(
     const std::string &requiredSystemDirectory,
     const std::string &requiredSavesDirectory,
@@ -303,6 +336,13 @@ bool Environment::handle_callback_environment(unsigned cmd, void *data) {
         case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE:
             LOGD("Called RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE");
             ((struct retro_rumble_interface*) data)->set_rumble_state = &callback_set_rumble_state;
+            return true;
+
+        case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE:
+            // Solo se ofrece cuando la app ya mando valores (juegos de 3DS); el resto de los nucleos no cambia.
+            if (!gRaineySensorsActive.load()) return false;
+            ((struct retro_sensor_interface*) data)->set_sensor_state = &raineySetSensorState;
+            ((struct retro_sensor_interface*) data)->get_sensor_input = &raineyGetSensorInput;
             return true;
 
         case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
