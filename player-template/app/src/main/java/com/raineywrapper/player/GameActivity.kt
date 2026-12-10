@@ -2165,11 +2165,14 @@ class GameActivity : ComponentActivity() {
     private val tiltAcc = FloatArray(3)
     private val tiltGyr = FloatArray(3)
 
+    private fun sendTilt(ax: Float, ay: Float, az: Float, gx: Float, gy: Float, gz: Float) {
+        com.swordfish.libretrodroid.LibretroDroid.setRaineySensors(ax, ay, az, gx, gy, gz)
+    }
+
     private fun startTilt() {
         if (!this::config.isInitialized || config.system != "3ds" || tiltListener != null) return
-        val lib = com.swordfish.libretrodroid.LibretroDroid
         if (tiltMode() == 2) {
-            lib.setRaineySensors(0f, 0f, -1f, 0f, 0f, 0f)
+            sendTilt(0f, 0f, -1f, 0f, 0f, 0f)
             return
         }
         val mgr = getSystemService(SENSOR_SERVICE) as? android.hardware.SensorManager ?: return
@@ -2199,7 +2202,7 @@ class GameActivity : ComponentActivity() {
                 val inv = if (tiltMode() == 1) -1f else 1f
                 val g = 9.80665f
                 // Ejes de la 3DS: giro de 180 grados sobre el eje X de la pantalla (reposo plano = 0, 0, -1 g).
-                lib.setRaineySensors(
+                sendTilt(
                     inv * tiltAcc[0] / g, -inv * tiltAcc[1] / g, -tiltAcc[2] / g,
                     inv * tiltGyr[0], -inv * tiltGyr[1], -tiltGyr[2],
                 )
