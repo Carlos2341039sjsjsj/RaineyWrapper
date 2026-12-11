@@ -2256,7 +2256,7 @@ class GameActivity : ComponentActivity() {
     }
 
     private fun tiltReport(): String {
-        val lib = com.swordfish.libretrodroid.LibretroDroid
+        fun stat(i: Int) = com.swordfish.libretrodroid.LibretroDroid.getRaineySensorStat(i)
         val mgr = getSystemService(SENSOR_SERVICE) as? android.hardware.SensorManager
         val hasAcc = mgr?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) != null
         val hasGyr = mgr?.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null
@@ -2265,8 +2265,8 @@ class GameActivity : ComponentActivity() {
             ", escucha " + (if (tiltListener != null) "si" else "NO") +
             "\nAcel " + f(tiltAcc[0]) + " " + f(tiltAcc[1]) + " " + f(tiltAcc[2]) +
             "\nGiro " + f(tiltGyr[0]) + " " + f(tiltGyr[1]) + " " + f(tiltGyr[2]) +
-            "\nNucleo: pidio sensores " + lib.getRaineySensorStat(0) + " veces, activados " + lib.getRaineySensorStat(1) +
-            ", lecturas " + lib.getRaineySensorStat(2)
+            "\nNucleo: pidio sensores " + stat(0) + " veces, activados " + stat(1) +
+            ", lecturas " + stat(2)
     }
 
     private fun stopTilt() {
