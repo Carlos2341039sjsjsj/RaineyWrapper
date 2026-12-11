@@ -2206,7 +2206,7 @@ class GameActivity : ComponentActivity() {
 
     // --- inclinacion de la 3DS con los sensores del telefono ------------------
     /** 0 = telefono, 1 = telefono con los ejes invertidos, 2 = apagada, 3 = stick derecho, 4 = stick derecho invertido. */
-    private fun tiltMode() = prefs().getInt(PREF_TILT, if (config.title.lowercase().contains("kirby")) 3 else 0).coerceIn(0, 4)
+    private fun tiltMode() = prefs().getInt(PREF_TILT, if (config.title.lowercase().contains("kirby")) 4 else 0).coerceIn(0, 4)
 
     private var tiltMgr: android.hardware.SensorManager? = null
     private var tiltListener: android.hardware.SensorEventListener? = null

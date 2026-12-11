@@ -88,6 +88,17 @@ object Library {
 
     fun removeCopy(pkg: String) { savedFile(pkg)?.delete() }
 
+    /** Juegos ya rehechos con el reproductor nuevo que esperan a que toques "Instalar juegos". */
+    fun pendingFile(context: Context, pkg: String): File = File(File(context.filesDir, "pending").apply { mkdirs() }, "$pkg.apk")
+
+    fun stash(context: Context, from: File, pkg: String) {
+        val dst = pendingFile(context, pkg)
+        val tmp = File(dst.parentFile, "$pkg.apk.tmp")
+        from.copyTo(tmp, overwrite = true)
+        dst.delete()
+        tmp.renameTo(dst)
+    }
+
     private fun readGameJson(path: String): JSONObject? = runCatching {
         ZipFile(path).use { z ->
             val e = z.getEntry(GAME_DIR + "game.json") ?: return@use null
@@ -407,18 +418,32 @@ class LibraryActivity : GamepadActivity() {
     private fun draw(games: List<GameApp>) {
         content.removeAllViews()
         content.addView(label("Mis juegos", 26f))
-        content.addView(label("Los juegos que creas aparecen aqui y se guarda una copia: puedes borrarlos del telefono y volver a instalarlos cuando quieras. Al actualizar RaineyWrapper, tocas Actualizar y se rehacen sin perder el juego ni tus partidas.", 13f, Palette.SUBTLE).apply { setPadding(0, dp(2), 0, dp(12)) })
+        content.addView(label("Los juegos que creas aparecen aqui y se guarda una copia: puedes borrarlos del telefono y volver a instalarlos cuando quieras. Al actualizar RaineyWrapper, toca Actualizar juegos y luego Instalar juegos: se rehacen sin perder el juego ni tus partidas.", 13f, Palette.SUBTLE).apply { setPadding(0, dp(2), 0, dp(12)) })
 
         val old = games.filter { Library.outdated(this, it) }
 
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         top.addView(button("+ Nuevo juego", primary = true) { startActivity(Intent(this, BrowserActivity::class.java)) },
             LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(10) })
-        if (old.isNotEmpty()) {
-            top.addView(button("Actualizar todos (${old.size})", red = true) { updateAll(old) }, LinearLayout.LayoutParams(0, dp(52), 1f))
-        }
         for (i in 0 until top.childCount) (top.getChildAt(i) as? android.widget.Button)?.let { compact(it) }
         content.addView(top)
+
+        // Dos pasos: primero se rehacen los juegos (sin instalar) y despues se instalan todos juntos.
+        val pending = games.filter { Library.pendingFile(this, it.pkg).isFile }
+        val toBuild = old.filter { it !in pending }
+        if (toBuild.isNotEmpty() || pending.isNotEmpty()) {
+            val second = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            if (toBuild.isNotEmpty()) {
+                second.addView(button("Actualizar juegos (${toBuild.size})", red = true) { updateAll(toBuild, false) },
+                    LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(10) })
+            }
+            if (pending.isNotEmpty()) {
+                second.addView(button("Instalar juegos (${pending.size})", primary = true) { installPending(pending) },
+                    LinearLayout.LayoutParams(0, dp(52), 1f))
+            }
+            for (i in 0 until second.childCount) (second.getChildAt(i) as? android.widget.Button)?.let { compact(it) }
+            content.addView(second, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        }
 
         // El dibujo es asincrono: el mensaje que algun proceso puso mientras tanto se conserva.
         val prev = statusText
@@ -578,7 +603,44 @@ class LibraryActivity : GamepadActivity() {
         }
     }
 
-    private fun updateAll(games: List<GameApp>) {
+    /** Instala los juegos que ya se rehicieron con "Actualizar juegos". */
+    private fun installPending(list: List<GameApp>) {
+        if (busy) return
+        busy = true
+        statusText.visibility = View.VISIBLE
+        statusText.setTextColor(Palette.SUBTLE)
+        lifecycleScope.launch {
+            val problems = mutableListOf<String>()
+            var n = 0
+            for (g in list) {
+                n++
+                statusText.text = "Instalando ${g.title} ($n de ${list.size})…"
+                val f = Library.pendingFile(this@LibraryActivity, g.pkg)
+                try {
+                    val r = Installer.install(this@LibraryActivity, f, g.pkg) { }
+                    if (r is Installer.Result.Success) {
+                        withContext(Dispatchers.IO) { f.delete() }
+                    } else if (r is Installer.Result.Failure) {
+                        problems += "${g.title}: ${r.message}"
+                    }
+                } catch (e: Exception) {
+                    problems += "${g.title}: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+            busy = false
+            render()
+            statusText.visibility = View.VISIBLE
+            if (problems.isEmpty()) {
+                statusText.text = "✓ Juegos instalados."
+            } else {
+                statusText.setTextColor(Palette.ERROR)
+                statusText.text = problems.joinToString("\n\n")
+            }
+        }
+    }
+
+    /** install = true: rehace e instala cada juego. install = false: solo los rehace y los deja listos para "Instalar juegos". */
+    private fun updateAll(games: List<GameApp>, install: Boolean = true) {
         if (busy) return
         busy = true
         statusText.visibility = View.VISIBLE
@@ -591,10 +653,20 @@ class LibraryActivity : GamepadActivity() {
                     apk = withContext(Dispatchers.IO) {
                         Library.rebuild(this@LibraryActivity, g) { t, _ -> runOnUiThread { statusText.text = t } }
                     }
-                    statusText.text = "Instalando ${g.title}…"
                     val isoCapable = withContext(Dispatchers.IO) { Library.canEmbed(g) }
-                    val r = Installer.install(this@LibraryActivity, apk, g.pkg) { }
-                    if (r is Installer.Result.Success) {
+                    var ok = true
+                    var failure: String? = null
+                    if (install) {
+                        statusText.text = "Instalando ${g.title}…"
+                        val r = Installer.install(this@LibraryActivity, apk, g.pkg) { }
+                        ok = r is Installer.Result.Success
+                        if (r is Installer.Result.Failure) failure = r.message
+                        if (ok) withContext(Dispatchers.IO) { Library.pendingFile(this@LibraryActivity, g.pkg).delete() }
+                    } else {
+                        statusText.text = "Guardando ${g.title}…"
+                        withContext(Dispatchers.IO) { Library.stash(this@LibraryActivity, apk!!, g.pkg) }
+                    }
+                    if (ok) {
                         val built: File = apk!!
                         if (isoCapable) {
                             // El instalado queda enlazado (liviano); la copia para guardar/compartir lleva la ISO dentro.
@@ -617,8 +689,8 @@ class LibraryActivity : GamepadActivity() {
                             withContext(Dispatchers.IO) { Library.saveCopy(this@LibraryActivity, built, g.pkg) }
                         }
                     }
-                    if (r is Installer.Result.Failure) {
-                        problems += "${g.title}: ${r.message}\n\nSi habla de otra clave/firma: ese juego se creo con una clave distinta. Borralo (se pierden sus partidas) y crealo de nuevo; los que crees desde ahora se podran actualizar siempre."
+                    if (failure != null) {
+                        problems += "${g.title}: $failure\n\nSi habla de otra clave/firma: ese juego se creo con una clave distinta. Borralo (se pierden sus partidas) y crealo de nuevo; los que crees desde ahora se podran actualizar siempre."
                     }
                 } catch (e: UserError) {
                     problems += "${g.title}: ${e.message}"
@@ -636,7 +708,8 @@ class LibraryActivity : GamepadActivity() {
                 statusText.text = problems.joinToString("\n\n")
             } else {
                 statusText.visibility = View.VISIBLE
-                statusText.text = if (notes.isNotEmpty()) "✓ Actualizado.\n\n" + notes.joinToString("\n") else "✓ Todo actualizado."
+                val done = if (install) "✓ Actualizado." else "✓ Juegos listos: toca Instalar juegos para instalarlos."
+                statusText.text = if (notes.isNotEmpty()) done + "\n\n" + notes.joinToString("\n") else if (!install) done else "✓ Todo actualizado."
             }
         }
     }
