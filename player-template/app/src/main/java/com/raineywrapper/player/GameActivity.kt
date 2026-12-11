@@ -84,6 +84,8 @@ class GameActivity : ComponentActivity() {
         private const val PREF_LITE = "lite_mode"
         private const val PREF_REC = "rec_mode"
         private const val PREF_TILT = "tilt_mode"
+        private const val PREF_3DS_STARTING = "3ds_starting"
+        private const val PREF_3DS_FAILS = "3ds_start_fails"
         private const val PREF_REC_PREV_LITE = "rec_prev_lite"
         private const val PREF_REC_PREV_FPS = "rec_prev_fps"
         private const val PREF_REC_PREV_PANEL = "rec_prev_panel"
@@ -782,6 +784,7 @@ class GameActivity : ComponentActivity() {
         startedAzaharApi = azaharApi()
         // Avisa al nucleo de que hay sensores (antes de cargar el juego): la 3DS pide el giroscopio al arrancar.
         if (config.system == "3ds") com.swordfish.libretrodroid.LibretroDroid.setRaineySensors(0f, 0f, -1f, 0f, 0f, 0f)
+        if (config.system == "3ds") azaharStartGuard()
             startedWiiController = wiiController()
             variables = coreVariables(config.system) +
                 listOfNotNull(InternalResolution.levels(config.system).getOrNull(startedResolution)?.variable) + (if (config.system == "psp") PpssppMultiplayer.levels().getOrNull(startedMultiplayer)?.variables.orEmpty() else emptyList()) + (if (config.system == "psp") PpssppGraphics.levels().getOrNull(startedPspGfx)?.variables.orEmpty() else emptyList()) + (if (config.system == "n64") N64Options.levels().getOrNull(startedN64)?.variables.orEmpty() else emptyList()) + (if (config.system == "psp") PspFrameskip.levels().getOrNull(startedPspFs)?.variables.orEmpty() else emptyList()) + (if (config.system in listOf("wii", "gamecube", "gc")) dolphinClockVars() else emptyList()) + modTextureVariables() + pspBackendVariables() + (if (config.system == "psp" && prefs().getBoolean(PREF_PSP_CHEATS, false)) listOf(Variable("ppsspp_cheats", "enabled")) else emptyList()) + (if (config.system in listOf("wii", "gamecube", "gc")) DolphinOptimize.levels().getOrNull(startedDolphin)?.variables.orEmpty() else emptyList())
@@ -898,6 +901,7 @@ class GameActivity : ComponentActivity() {
         lifecycleScope.launch {
             view.getGLRetroEvents().first { it is GLRetroEvents.FrameRendered }
             gameRunning = true
+            if (config.system == "3ds") prefs().edit().putBoolean(PREF_3DS_STARTING, false).putInt(PREF_3DS_FAILS, 0).apply()
         }
 
         lifecycleScope.launch {
@@ -1268,6 +1272,11 @@ class GameActivity : ComponentActivity() {
         GameMenu.Item({ "3DS inclinacion: " + listOf("telefono", "telefono (invertida)", "apagada", "stick derecho", "stick derecho (invertido)")[tiltMode()] }) {
             prefs().edit().putInt(PREF_TILT, (tiltMode() + 1) % 5).commit()
             applyTilt()
+        }.takeIf { config.system == "3ds" },
+        GameMenu.Item({ "3DS limpiar cache de shaders (reinicia el juego)" }) {
+            val n = clearAzaharShaderCache()
+            prefs().edit().putInt(PREF_3DS_FAILS, 0).apply()
+            Toast.makeText(this, "Cache de shaders borrada ($n). Cierra y abre el juego.", Toast.LENGTH_LONG).show()
         }.takeIf { config.system == "3ds" },
         GameMenu.Item({ "3DS inclinacion: diagnostico" }) {
             Toast.makeText(this, tiltReport(), Toast.LENGTH_LONG).show()
@@ -2163,6 +2172,38 @@ class GameActivity : ComponentActivity() {
 
     private fun azaharOld() = prefs().getBoolean("azahar_old3ds", false)
 
+    // --- arranque seguro de la 3DS -------------------------------------------
+    private fun azaharFails() = prefs().getInt(PREF_3DS_FAILS, 0)
+
+    /** Borra la cache de shaders del emulador de 3DS (si se corrompe, el juego se queda en blanco al arrancar). */
+    private fun clearAzaharShaderCache(): Int {
+        var n = 0
+        val dirs = filesDir.walkTopDown().maxDepth(8)
+            .filter { it.isDirectory && it.name == "shaders" && it.parentFile?.name == "Azahar" }.toList()
+        for (d in dirs) if (d.deleteRecursively()) n++
+        return n
+    }
+
+    /**
+     * Si la vez anterior el juego no llego a dibujar ni un cuadro (se congelo y se cerro la app), limpia la cache de shaders
+     * y, si se repite, la apaga. Se marca "arrancando" y se desmarca cuando sale el primer cuadro.
+     */
+    private fun azaharStartGuard() {
+        val p = prefs()
+        if (p.getBoolean(PREF_3DS_STARTING, false)) {
+            val fails = p.getInt(PREF_3DS_FAILS, 0) + 1
+            p.edit().putInt(PREF_3DS_FAILS, fails).commit()
+            val n = clearAzaharShaderCache()
+            perfWatch?.log("la vez anterior no llego al primer cuadro (fallos seguidos: $fails); cache de shaders borrada: $n")
+            Toast.makeText(
+                this,
+                "La vez anterior no arranco. Limpie la cache de shaders" + (if (fails >= 2) " y la apague por seguridad." else "."),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+        p.edit().putBoolean(PREF_3DS_STARTING, true).commit()
+    }
+
     // --- inclinacion de la 3DS con los sensores del telefono ------------------
     /** 0 = telefono, 1 = telefono con los ejes invertidos, 2 = apagada, 3 = stick derecho, 4 = stick derecho invertido. */
     private fun tiltMode() = prefs().getInt(PREF_TILT, if (config.title.lowercase().contains("kirby")) 3 else 0).coerceIn(0, 4)
@@ -2331,7 +2372,8 @@ class GameActivity : ComponentActivity() {
                 if (dsOne() in 1..2) "Single Screen Only" else if (dsOne() == 0 && dsLandscape()) "Side by Side" else "Default Top-Bottom Screen"),
         )
         if (dsOne() in 1..2) v += Variable("citra_swap_screen", if (dsOne() == 1) "Top Screen" else "Bottom Screen")
-        v += Variable("citra_use_disk_shader_cache", "enabled")
+        // Tras dos arranques fallidos seguidos se apaga la cache de shaders en disco (una cache dañada congela el inicio).
+        v += Variable("citra_use_disk_shader_cache", if (azaharFails() >= 2) "disabled" else "enabled")
         if (!litePlusWeak() && !azaharPerf()) azaharTexLabel()?.let { v += Variable("citra_texture_filter", it) }
         // El stick derecho solo mueve el stick C (si tambien moviera el puntero tactil, estorbaria en la pantalla de abajo).
         v += Variable("citra_analog_function", "C-Stick")
