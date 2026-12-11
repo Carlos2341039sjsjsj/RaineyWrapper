@@ -70,7 +70,7 @@ object Converter {
             packageName = request.appId
             label = request.title
             versionCode = (System.currentTimeMillis() / 60_000).toInt() // same scheme as the desktop builder
-            versionName = "device"
+            versionName = "device-" + Library.templateId(context)
             keepCore = request.source.system.coreLibrary
             keepRuffle = request.source.system.id == "swf"
         }

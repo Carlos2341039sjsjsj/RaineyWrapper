@@ -332,6 +332,16 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setRaineyS
     raineySetSensors(ax, ay, az, gx, gy, gz);
 }
 
+extern "C" int raineyStat(int i);
+
+JNIEXPORT jint JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_getRaineySensorStat(
+    JNIEnv* env,
+    jclass obj,
+    jint i
+) {
+    return raineyStat(i);
+}
+
 JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_onMotionEvent(
     JNIEnv* env,
     jclass obj,

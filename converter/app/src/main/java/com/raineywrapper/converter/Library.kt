@@ -36,6 +36,8 @@ class GameApp(
     val installed: Boolean = true,
     /** Copia guardada del APK en /RaineyWrapper/juegos (sobrevive a borrar el juego o la app). */
     val saved: File? = null,
+    /** Version del reproductor con el que se hizo el juego (sirve para saber si hay uno nuevo). */
+    val tpl: String = "",
 )
 
 object Library {
@@ -44,6 +46,7 @@ object Library {
 
     /** Juegos instalados: paquetes com.raineywrapper.* que llevan assets/game/game.json dentro. */
     fun list(context: Context): List<GameApp> {
+        templateId(context)
         val out = mutableListOf<GameApp>()
         val infos: List<PackageInfo> = context.packageManager.getInstalledPackages(0)
         for (p in infos) {
@@ -58,7 +61,7 @@ object Library {
             }.getOrNull() ?: continue
             out += GameApp(
                 pkg, json.optString("title", pkg), json.optString("system"), json.optString("core"),
-                PackageInfoCompat.getLongVersionCode(p), dir, installed = true, saved = savedFile(pkg),
+                PackageInfoCompat.getLongVersionCode(p), dir, installed = true, saved = savedFile(pkg), tpl = p.versionName.orEmpty(),
             )
         }
         // Juegos que ya no estan instalados pero tienen copia guardada: se pueden volver a instalar.
@@ -70,7 +73,7 @@ object Library {
             val json = readGameJson(f.path) ?: continue
             out += GameApp(
                 info.packageName, json.optString("title", info.packageName), json.optString("system"), json.optString("core"),
-                PackageInfoCompat.getLongVersionCode(info), f.path, installed = false, saved = f,
+                PackageInfoCompat.getLongVersionCode(info), f.path, installed = false, saved = f, tpl = info.versionName.orEmpty(),
             )
         }
         return out.sortedBy { it.title.lowercase() }
@@ -108,10 +111,28 @@ object Library {
         }
     }
 
-    /** Un juego esta desactualizado si se creo antes de la ultima actualizacion de RaineyWrapper. */
+    /** Identifica el reproductor que lleva RaineyWrapper (se calcula una vez por actualizacion de la app). */
+    fun templateId(context: Context): String {
+        val prefs = context.getSharedPreferences("lib_tpl", Context.MODE_PRIVATE)
+        val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
+        if (prefs.getString("stamp", null) == stamp) prefs.getString("id", null)?.let { return it }
+        val crc = java.util.zip.CRC32()
+        Converter.templateFile(context).inputStream().use { s ->
+            val b = ByteArray(1 shl 16)
+            while (true) {
+                val n = s.read(b)
+                if (n < 0) break
+                crc.update(b, 0, n)
+            }
+        }
+        val id = java.lang.Long.toHexString(crc.value)
+        prefs.edit().putString("stamp", stamp).putString("id", id).apply()
+        return id
+    }
+
+    /** Un juego esta desactualizado si lo hizo un reproductor distinto al que trae RaineyWrapper ahora (no por cada actualizacion de la app). */
     fun outdated(context: Context, game: GameApp): Boolean {
-        val mine = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime / 60_000
-        return game.versionCode < mine
+        return game.tpl != "device-" + templateId(context)
     }
 
     private val EMBED_EXT = setOf(
@@ -211,7 +232,7 @@ object Library {
                 packageName = game.pkg
                 label = game.title
                 versionCode = (System.currentTimeMillis() / 60_000).toInt()
-                versionName = "device"
+                versionName = "device-" + templateId(context)
                 keepCore = game.core.ifEmpty { null }
                 keepRuffle = game.system == "swf"
             }

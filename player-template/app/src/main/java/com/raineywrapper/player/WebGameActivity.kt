@@ -191,7 +191,7 @@ class WebGameActivity : ComponentActivity() {
         mode = pickMode()
         // Juegos Flash: la pantalla queda siempre entre los controles (no se cambia). El resto de los juegos web la recuerdan.
         screenMode = prefs.getString(screenKey(), null)?.takeIf { it == "big" || it == "normal" || it == "small" || it == "stretch" }
-            ?: if (isSwf()) "normal" else (if (prefs.contains(fitKey()) && prefs.getBoolean(fitKey(), false)) "normal" else "big")
+            ?: if (isSwf()) "stretch" else (if (prefs.contains(fitKey()) && prefs.getBoolean(fitKey(), false)) "normal" else "big")
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {

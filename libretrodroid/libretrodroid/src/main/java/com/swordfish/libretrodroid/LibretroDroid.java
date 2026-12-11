@@ -139,6 +139,9 @@ public class LibretroDroid {
 
     /** Valores de los sensores para el nucleo: acelerometro en g y giroscopio en rad/s (ejes de la consola). */
     public static native void setRaineySensors(float ax, float ay, float az, float gx, float gy, float gz);
+
+    /** Diagnostico: 0 = veces que el nucleo pidio los sensores, 1 = sensores activados, 2 = lecturas. */
+    public static native int getRaineySensorStat(int i);
     public static native void onTouchEvent(float xAxis, float yAxis);
 
     public static native void onKeyEvent(int port, int action, int keyCode);

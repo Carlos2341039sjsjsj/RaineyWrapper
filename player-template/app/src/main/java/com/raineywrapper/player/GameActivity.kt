@@ -855,8 +855,12 @@ class GameActivity : ComponentActivity() {
                 }
             },
             onAnalog = { right, x, y ->
-                val source = if (right) GLRetroView.MOTION_SOURCE_ANALOG_RIGHT else GLRetroView.MOTION_SOURCE_ANALOG_LEFT
-                view.sendMotionEvent(source, x, y, 0)
+                if (right && config.system == "3ds" && tiltMode() >= 3) {
+                    virtualTilt(x, y)
+                } else {
+                    val source = if (right) GLRetroView.MOTION_SOURCE_ANALOG_RIGHT else GLRetroView.MOTION_SOURCE_ANALOG_LEFT
+                    view.sendMotionEvent(source, x, y, 0)
+                }
             },
             onMenu = { openMenu() },
         ).also {
@@ -1261,9 +1265,12 @@ class GameActivity : ComponentActivity() {
             prefs().edit().putInt(PREF_3DS_CLOCK, (azaharClock() + 1) % 4).commit()
             restartGame()
         }.takeIf { config.system == "3ds" },
-        GameMenu.Item({ "3DS inclinacion: " + listOf("telefono", "telefono (invertida)", "apagada")[tiltMode()] }) {
-            prefs().edit().putInt(PREF_TILT, (tiltMode() + 1) % 3).commit()
+        GameMenu.Item({ "3DS inclinacion: " + listOf("telefono", "telefono (invertida)", "apagada", "stick derecho", "stick derecho (invertido)")[tiltMode()] }) {
+            prefs().edit().putInt(PREF_TILT, (tiltMode() + 1) % 5).commit()
             applyTilt()
+        }.takeIf { config.system == "3ds" },
+        GameMenu.Item({ "3DS inclinacion: diagnostico" }) {
+            Toast.makeText(this, tiltReport(), Toast.LENGTH_LONG).show()
         }.takeIf { config.system == "3ds" },
         GameMenu.Item({ "3DS rendimiento: " + (if (azaharPerf()) "alto" else "normal") }) {
             prefs().edit().putBoolean(PREF_3DS_PERF, !azaharPerf()).commit()
@@ -2157,8 +2164,8 @@ class GameActivity : ComponentActivity() {
     private fun azaharOld() = prefs().getBoolean("azahar_old3ds", false)
 
     // --- inclinacion de la 3DS con los sensores del telefono ------------------
-    /** 0 = telefono, 1 = telefono con los ejes invertidos, 2 = apagada. */
-    private fun tiltMode() = prefs().getInt(PREF_TILT, 0).coerceIn(0, 2)
+    /** 0 = telefono, 1 = telefono con los ejes invertidos, 2 = apagada, 3 = stick derecho, 4 = stick derecho invertido. */
+    private fun tiltMode() = prefs().getInt(PREF_TILT, if (config.title.lowercase().contains("kirby")) 3 else 0).coerceIn(0, 4)
 
     private var tiltMgr: android.hardware.SensorManager? = null
     private var tiltListener: android.hardware.SensorEventListener? = null
@@ -2171,7 +2178,7 @@ class GameActivity : ComponentActivity() {
 
     private fun startTilt() {
         if (!this::config.isInitialized || config.system != "3ds" || tiltListener != null) return
-        if (tiltMode() == 2) {
+        if (tiltMode() >= 2) {
             sendTilt(0f, 0f, -1f, 0f, 0f, 0f)
             return
         }
@@ -2214,6 +2221,52 @@ class GameActivity : ComponentActivity() {
         tiltMgr = mgr
         mgr.registerListener(l, acc, android.hardware.SensorManager.SENSOR_DELAY_GAME)
         if (gyr != null) mgr.registerListener(l, gyr, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+    }
+
+    // Inclinacion virtual: el stick derecho de la pantalla inclina la "consola" (angulo y velocidad de giro).
+    private var vtA = 0f
+    private var vtB = 0f
+    private var vtT = 0L
+    private val vtStop = Runnable { vtSend(vtA, vtB, 0f, 0f) }
+
+    private fun vtSend(a: Float, b: Float, ga: Float, gb: Float) {
+        val inv = if (tiltMode() == 4) -1f else 1f
+        val sa = Math.sin(a.toDouble()).toFloat()
+        val ca = Math.cos(a.toDouble()).toFloat()
+        val sb = Math.sin(b.toDouble()).toFloat()
+        val cb = Math.cos(b.toDouble()).toFloat()
+        // Mismos ejes que con el telefono: derecha = borde derecho abajo, abajo = borde de abajo hacia abajo.
+        sendTilt(inv * -sa, -inv * sb, -(ca * cb), inv * gb, -inv * ga, 0f)
+    }
+
+    private fun virtualTilt(x: Float, y: Float) {
+        val a = x * 0.55f
+        val b = y * 0.55f
+        val now = android.os.SystemClock.uptimeMillis()
+        val first = vtT == 0L
+        val dt = (now - vtT).coerceAtLeast(8L) / 1000f
+        vtT = now
+        val ga = if (first) 0f else ((a - vtA) / dt).coerceIn(-6f, 6f)
+        val gb = if (first) 0f else ((b - vtB) / dt).coerceIn(-6f, 6f)
+        vtA = a
+        vtB = b
+        vtSend(a, b, ga, gb)
+        window.decorView.removeCallbacks(vtStop)
+        window.decorView.postDelayed(vtStop, 60)
+    }
+
+    private fun tiltReport(): String {
+        val lib = com.swordfish.libretrodroid.LibretroDroid
+        val mgr = getSystemService(SENSOR_SERVICE) as? android.hardware.SensorManager
+        val hasAcc = mgr?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) != null
+        val hasGyr = mgr?.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null
+        fun f(v: Float) = String.format(java.util.Locale.US, "%.2f", v)
+        return "Telefono: acelerometro " + (if (hasAcc) "si" else "NO") + ", giroscopio " + (if (hasGyr) "si" else "NO") +
+            ", escucha " + (if (tiltListener != null) "si" else "NO") +
+            "\nAcel " + f(tiltAcc[0]) + " " + f(tiltAcc[1]) + " " + f(tiltAcc[2]) +
+            "\nGiro " + f(tiltGyr[0]) + " " + f(tiltGyr[1]) + " " + f(tiltGyr[2]) +
+            "\nNucleo: pidio sensores " + lib.getRaineySensorStat(0) + " veces, activados " + lib.getRaineySensorStat(1) +
+            ", lecturas " + lib.getRaineySensorStat(2)
     }
 
     private fun stopTilt() {

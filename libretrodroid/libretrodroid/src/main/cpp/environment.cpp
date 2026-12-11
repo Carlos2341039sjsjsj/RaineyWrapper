@@ -37,11 +37,15 @@
 // Sensores de movimiento (inclinacion de la 3DS): la app los alimenta con los sensores del telefono.
 static std::atomic<float> gRaineySensors[6] = {};
 static std::atomic<bool> gRaineySensorsActive{false};
+static std::atomic<int> gRaineyIface{0};
+static std::atomic<int> gRaineyEnables{0};
+static std::atomic<int> gRaineyReads{0};
 
 static bool raineySetSensorState(unsigned port, enum retro_sensor_action action, unsigned rate) {
     switch (action) {
         case RETRO_SENSOR_ACCELEROMETER_ENABLE:
         case RETRO_SENSOR_GYROSCOPE_ENABLE:
+            gRaineyEnables++;
             return true;
         case RETRO_SENSOR_ACCELEROMETER_DISABLE:
         case RETRO_SENSOR_GYROSCOPE_DISABLE:
@@ -52,6 +56,7 @@ static bool raineySetSensorState(unsigned port, enum retro_sensor_action action,
 }
 
 static float raineyGetSensorInput(unsigned port, unsigned id) {
+    gRaineyReads++;
     return id < 6 ? gRaineySensors[id].load() : 0.0f;
 }
 
@@ -63,6 +68,10 @@ extern "C" void raineySetSensors(float ax, float ay, float az, float gx, float g
     gRaineySensors[4].store(gy);
     gRaineySensors[5].store(gz);
     gRaineySensorsActive.store(true);
+}
+
+extern "C" int raineyStat(int i) {
+    return i == 0 ? gRaineyIface.load() : (i == 1 ? gRaineyEnables.load() : gRaineyReads.load());
 }
 
 void Environment::initialize(
@@ -340,6 +349,7 @@ bool Environment::handle_callback_environment(unsigned cmd, void *data) {
 
         case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE:
             // Solo se ofrece cuando la app ya mando valores (juegos de 3DS); el resto de los nucleos no cambia.
+            gRaineyIface++;
             if (!gRaineySensorsActive.load()) return false;
             ((struct retro_sensor_interface*) data)->set_sensor_state = &raineySetSensorState;
             ((struct retro_sensor_interface*) data)->get_sensor_input = &raineyGetSensorInput;
