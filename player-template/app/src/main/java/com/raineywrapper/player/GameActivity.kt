@@ -548,18 +548,18 @@ class GameActivity : ComponentActivity() {
         fun tabOf(label: String): Int {
             val l = label.lowercase()
             return when {
-                listOf("screen filter", "resolution", "resolución", "límite", "resolucion", "pantalla ds", "pantallas ds", "tamano", "mini pantalla",
-                    "invertir", "renderer", "texturas", "psp graphics").any { l.startsWith(it) } -> 0
+                listOf("screen filter", "filtro de pantalla", "resolution", "resolución", "límite", "resolucion", "pantalla ds", "pantallas ds", "tamano", "mini pantalla",
+                    "invertir", "renderer", "texturas", "psp graphics", "psp graficos").any { l.startsWith(it) } -> 0
                 listOf("modo ", "ligero", "rendimiento", "ds rendimiento", "3ds rendimiento", "3ds reloj", "3ds modelo", "reloj cpu", "optimize",
-                    "n64", "psp salto", "psp backend", "fps", "panel de", "auto-optimizar", "registro de rendimiento").any { l.startsWith(it) } -> 1
-                listOf("touch controls", "controllers", "wii controller", "estilo de controles").any { l.startsWith(it) } -> 2
+                    "n64", "psp salto", "psp backend", "fps", "contador de fps", "optimizacion", "panel de", "auto-optimizar", "registro de rendimiento").any { l.startsWith(it) } -> 1
+                listOf("touch controls", "controles en pantalla", "controllers", "mandos", "wii controller", "mando wii", "estilo de controles").any { l.startsWith(it) } -> 2
                 else -> 3
             }
         }
         // No tienen sentido antes de arrancar el juego (necesitan la partida en marcha o la pantalla del juego).
-        val skip = listOf("resume", "edit controls", "editar mini", "patch game", "import mod", "import save", "load game",
+        val skip = listOf("resume", "continuar", "edit controls", "editar controles", "editar mini", "patch game", "aplicar parche", "import mod", "importar mod", "import save", "importar partida", "load game", "cargar otro juego",
             "back to original", "game is stored", "move game", "probar sonido", "quitar sonido", "asistente multijugador",
-            "red psp - ip", "restart game", "restart ", "save state", "load state", "reset game", "partidas guardadas", "mi dispositivo",
+            "red psp - ip", "restart game", "restart ", "reinicia el juego", "save state", "load state", "guardado rapido", "cargar guardado", "reset game", "reiniciar juego", "volver al juego", "partidas guardadas", "mi dispositivo",
             "resolution:", "3ds resolucion", "resolucion de pantalla")
 
         fun rebuild() {
@@ -738,7 +738,7 @@ class GameActivity : ComponentActivity() {
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to prepare game files", e)
                 loading?.let { container.removeView(it) }
-                showMessage(e.message ?: "Failed to prepare game files", "Quit") { finishAndRemoveTask() }
+                showMessage(e.message ?: "No se pudieron preparar los archivos del juego", "Salir") { finishAndRemoveTask() }
                 starting = false
                 return@launch
             }
@@ -898,9 +898,39 @@ class GameActivity : ComponentActivity() {
         }
         container.addView(menu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
+        // Aviso mientras el juego prepara los graficos (la pantalla puede quedar en blanco un buen rato): muestra los segundos que pasan.
+        val prep = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setShadowLayer(8f, 0f, 0f, Color.BLACK)
+            text = ""
+        }
+        container.addView(
+            prep,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+        )
+        lifecycleScope.launch {
+            var s = 0
+            while (!gameRunning && !isFinishing) {
+                prep.text = if (s < 2) "" else config.title + "\n\nPreparando el juego… " + s + " s\nLa primera vez tarda mas: se preparan los graficos."
+                if (s == 2) {
+                    runCatching {
+                        val ic = packageManager.getApplicationIcon(packageName)
+                        ic.setBounds(0, 0, (96 * resources.displayMetrics.density).toInt(), (96 * resources.displayMetrics.density).toInt())
+                        prep.compoundDrawablePadding = (14 * resources.displayMetrics.density).toInt()
+                        prep.setCompoundDrawables(null, ic, null, null)
+                    }
+                }
+                kotlinx.coroutines.delay(1000L)
+                s++
+            }
+        }
+
         lifecycleScope.launch {
             view.getGLRetroEvents().first { it is GLRetroEvents.FrameRendered }
             gameRunning = true
+            container.removeView(prep)
             if (config.system == "3ds") prefs().edit().putBoolean(PREF_3DS_STARTING, false).putInt(PREF_3DS_FAILS, 0).apply()
         }
 
@@ -1049,15 +1079,15 @@ class GameActivity : ComponentActivity() {
     private fun launchExternal() {
         val file = File(config.rom)
         if (!file.exists()) {
-            showMessage("Game file not found:\n${config.rom}\n\nIt may have been moved, renamed or deleted, or its SD card removed.", "Quit") {
+            showMessage("No encuentro el archivo del juego:\n${config.rom}\n\nPudo haberse movido, renombrado o borrado, o la tarjeta SD se quito.", "Salir") {
                 finishAndRemoveTask()
             }
             return
         }
         val emulator = config.external.firstOrNull { isInstalled(it.packageName) }
         if (emulator == null) {
-            val names = config.external.map { it.name }.distinct().joinToString(" or ")
-            showMessage("${config.title}\n\nThis game needs $names installed to play.", "Quit") { finishAndRemoveTask() }
+            val names = config.external.map { it.name }.distinct().joinToString(" o ")
+            showMessage("${config.title}\n\nEste juego necesita tener instalado $names para jugar.", "Salir") { finishAndRemoveTask() }
             return
         }
         val intent = Intent(emulator.action)
@@ -1084,7 +1114,7 @@ class GameActivity : ComponentActivity() {
             finishAndRemoveTask()
         } catch (e: Exception) {
             Log.e(TAG, "Couldn't start ${emulator.name}", e)
-            showMessage("Couldn't open ${emulator.name}: ${e.message}", "Quit") { finishAndRemoveTask() }
+            showMessage("No se pudo abrir ${emulator.name}: ${e.message}", "Salir") { finishAndRemoveTask() }
         }
     }
 
@@ -1111,23 +1141,23 @@ class GameActivity : ComponentActivity() {
     // --- menu ---------------------------------------------------------------
 
     private fun menuItems() = listOfNotNull(
-        GameMenu.Item({ "Resume" }) { closeMenu() },
-        GameMenu.Item({ "Edit controls" }, { touchControlsEnabled() }) {
+        GameMenu.Item({ "Continuar" }) { closeMenu() },
+        GameMenu.Item({ "Editar controles" }, { touchControlsEnabled() }) {
             closeMenu()
             overlay?.beginEdit()
         },
-        GameMenu.Item({ "Save state" }, { gameRunning && config.system != "3ds" }) { saveState() },
-        GameMenu.Item({ "Load state" }, { gameRunning && saves.hasState() && config.system != "3ds" }) { loadState() },
+        GameMenu.Item({ "Guardado rapido" }, { gameRunning && config.system != "3ds" }) { saveState() },
+        GameMenu.Item({ "Cargar guardado rapido" }, { gameRunning && saves.hasState() && config.system != "3ds" }) { loadState() },
         GameMenu.Item({ "Partidas guardadas (ranuras y copia)" }, { gameRunning }) { showSlots() },
         GameMenu.Item({ "Pantalla de inicio: " + (if (launcherEnabled()) "si" else "no") }) {
             prefs().edit().putBoolean(PREF_LAUNCHER, !launcherEnabled()).commit()
             menu.refresh()
         },
-        GameMenu.Item({ "Reset game" }, { gameRunning }) {
+        GameMenu.Item({ "Reiniciar juego" }, { gameRunning }) {
             retroView?.reset(false)
             closeMenu()
         },
-        GameMenu.Item({ "Screen filter: " + screenFilter().label }) {
+        GameMenu.Item({ "Filtro de pantalla: " + screenFilter().label }) {
             val next = ScreenFilter.entries[(screenFilter().ordinal + 1) % ScreenFilter.entries.size]
             prefs().edit().putString(PREF_FILTER, next.name).apply()
             retroView?.shader = next.config
@@ -1149,7 +1179,7 @@ class GameActivity : ComponentActivity() {
             prefs().edit().putInt(PREF_MULTIPLAYER, (multiplayerLevel() + 1) % PpssppMultiplayer.levels().size).apply()
             menu.refresh()
         }.takeIf { config.system == "psp" },
-        GameMenu.Item({ "PSP graphics: " + (PpssppGraphics.levels().getOrNull(pspGfxLevel())?.label ?: "-") }) {
+        GameMenu.Item({ "PSP graficos: " + (PpssppGraphics.levels().getOrNull(pspGfxLevel())?.label ?: "-") }) {
             prefs().edit().putInt(PREF_PSP_GFX, (pspGfxLevel() + 1) % PpssppGraphics.levels().size).apply()
             menu.refresh()
         }.takeIf { config.system == "psp" },
@@ -1234,7 +1264,7 @@ class GameActivity : ComponentActivity() {
             applySustained()
             menu.refresh()
         },
-        GameMenu.Item({ "Controllers: " + listOf("1 player", "Pads = P1, P2...", "Touch = P1, pads = P2...")[padModeLevel()] }) {
+        GameMenu.Item({ "Mandos: " + listOf("1 jugador", "Mandos = J1, J2...", "Pantalla = J1, mandos = J2...")[padModeLevel()] }) {
             prefs().edit().putInt(PREF_PAD_MODE, (padModeLevel() + 1) % 3).apply()
             gamepad?.let { it.padMode = padModeLevel(); it.resetPorts() }
             menu.refresh()
@@ -1242,7 +1272,7 @@ class GameActivity : ComponentActivity() {
         GameMenu.Item({ "3DS renderer: " + azaharApiLabel() }) {
             prefs().edit().putInt(PREF_3DS_API, (azaharApi() + 1) % 4).apply()
             menu.refresh()
-            Toast.makeText(this, "Renderizador cambiado. Toca 'Restart game' para aplicarlo", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Renderizador cambiado. Reinicia el juego para aplicarlo", Toast.LENGTH_LONG).show()
         }.takeIf { config.system == "3ds" },
         GameMenu.Item({ "Invertir imagen: " + flip3dsLabel() }) {
             prefs().edit().putInt(PREF_3DS_FLIP_MODE, (flip3dsMode() + 1) % 3).commit()
@@ -1301,15 +1331,15 @@ class GameActivity : ComponentActivity() {
             prefs().edit().putInt(PREF_DOLPHIN_CLOCK, (dolphinClock() + 1) % 4).commit()
             restartGame()
         }.takeIf { config.system in listOf("wii", "gamecube", "gc") },
-        GameMenu.Item({ "Optimize: " + dolphinLabel() }) {
+        GameMenu.Item({ "Optimizacion: " + dolphinLabel() }) {
             prefs().edit().putInt(PREF_DOLPHIN_OPT, (dolphinLevel() + 1) % 4).apply()
             menu.refresh()
         }.takeIf { config.system in listOf("wii", "gamecube", "gc") },
-        GameMenu.Item({ "Optimize: " + ps2Label() }) {
+        GameMenu.Item({ "Optimizacion: " + ps2Label() }) {
             prefs().edit().putInt(PREF_PS2_OPT, (ps2Level() + 1) % 3).commit()
             restartGame()
         }.takeIf { config.system == "ps2" },
-        GameMenu.Item({ "Wii controller: " + wiiController().label }) {
+        GameMenu.Item({ "Mando Wii: " + wiiController().label }) {
             val next = WiiController.entries[(wiiController().ordinal + 1) % WiiController.entries.size]
             prefs().edit().putString(PREF_WII_CONTROLLER, next.name).commit()
             restartGame()
@@ -1319,19 +1349,19 @@ class GameActivity : ComponentActivity() {
             menu.refresh()
         },
             GameMenu.Item({ when {
-                resolutionLevel() != startedResolution -> "Restart game to apply resolution"
-                multiplayerLevel() != startedMultiplayer -> "Restart game to apply multiplayer"
-                dolphinLevel() != startedDolphin -> "Restart game to apply optimize"
-                ps2Level() != startedPs2 -> "Restart game to apply optimize"
-                pspGfxLevel() != startedPspGfx -> "Restart game to apply graphics"
-                pspFsLevel() != startedPspFs -> "Restart game to apply frameskip"
-                n64Level() != startedN64 -> "Restart game to apply N64 optimizacion"
-                pspBackend() != startedPspBackend -> "Restart game to apply backend"
-                config.system == "3ds" && azaharApi() != startedAzaharApi -> "Restart game to apply renderer"
+                resolutionLevel() != startedResolution -> "Reinicia el juego para aplicar la resolucion"
+                multiplayerLevel() != startedMultiplayer -> "Reinicia el juego para aplicar el multijugador"
+                dolphinLevel() != startedDolphin -> "Reinicia el juego para aplicar la optimizacion"
+                ps2Level() != startedPs2 -> "Reinicia el juego para aplicar la optimizacion"
+                pspGfxLevel() != startedPspGfx -> "Reinicia el juego para aplicar los graficos"
+                pspFsLevel() != startedPspFs -> "Reinicia el juego para aplicar el salto de cuadros"
+                n64Level() != startedN64 -> "Reinicia el juego para aplicar la optimizacion de N64"
+                pspBackend() != startedPspBackend -> "Reinicia el juego para aplicar el motor grafico"
+                config.system == "3ds" && azaharApi() != startedAzaharApi -> "Reinicia el juego para aplicar el renderizador"
                 wiiController() != startedWiiController -> "Restart game to apply controller"
                 else -> "Restart game"
             } }, { gameRunning }) { restartGame() },
-        GameMenu.Item({ "FPS counter: " + if (fpsCounterEnabled()) "On" else "Off" }) {
+        GameMenu.Item({ "Contador de FPS: " + if (fpsCounterEnabled()) "si" else "no" }) {
             val enabled = !fpsCounterEnabled()
             prefs().edit().putBoolean(PREF_FPS, enabled).apply()
             fpsLabel?.visibility = if (enabled || perfPanelEnabled()) View.VISIBLE else View.GONE
@@ -1352,15 +1382,15 @@ class GameActivity : ComponentActivity() {
             menu.refresh()
         },
         GameMenu.Item({ "Registro de rendimiento" }) { showPerfLog() },
-        GameMenu.Item({ "Touch controls: " + if (touchControlsEnabled()) "On" else "Off" }) {
+        GameMenu.Item({ "Controles en pantalla: " + if (touchControlsEnabled()) "si" else "no" }) {
             setTouchControls(!touchControlsEnabled())
             menu.refresh()
         },
-        GameMenu.Item({ "Patch game (IPS/BPS/PPF)" }, { gameRunning && config.external.isEmpty() && currentRom != null }) {
+        GameMenu.Item({ "Aplicar parche (IPS/BPS/PPF)" }, { gameRunning && config.external.isEmpty() && currentRom != null }) {
             closeMenu()
             pickPatch.launch(arrayOf("*/*"))
         },
-        GameMenu.Item({ "Import mod (zip)" }, { gameRunning && config.external.isEmpty() }) {
+        GameMenu.Item({ "Importar mod (zip)" }, { gameRunning && config.external.isEmpty() }) {
             closeMenu()
             pickModZip.launch(arrayOf("*/*"))
         },
@@ -1375,15 +1405,15 @@ class GameActivity : ComponentActivity() {
             AudioPack.clearStart(this)
             menu.refresh()
         },
-        GameMenu.Item({ "Import save" }, { gameRunning }) {
+        GameMenu.Item({ "Importar partida" }, { gameRunning }) {
             closeMenu()
             pickSave.launch(arrayOf("*/*"))
         },
-        GameMenu.Item({ "Load game / mod" }, { config.external.isEmpty() }) {
+        GameMenu.Item({ "Cargar otro juego o mod" }, { config.external.isEmpty() }) {
             closeMenu()
             pickMod.launch(arrayOf("*/*"))
         },
-        GameMenu.Item({ "Back to original game" }, { modFile() != null }) { clearMod() },
+        GameMenu.Item({ "Volver al juego original" }, { modFile() != null }) { clearMod() },
         GameMenu.Item(
             { if (movedFile() != null) "Game is stored in the app" else "Move game into app (free space)" },
             { canMoveGame() },
@@ -1420,7 +1450,7 @@ class GameActivity : ComponentActivity() {
             prefs().edit().putInt(PREF_AUDIO_BUF, (audioBuf() + 1) % 3).commit()
             restartGame()
         },
-        GameMenu.Item({ "Quit" }) { finishAndRemoveTask() },
+        GameMenu.Item({ "Salir" }) { finishAndRemoveTask() },
     )
 
     // --- graphics -------------------------------------------------------------
@@ -3029,7 +3059,7 @@ class GameActivity : ComponentActivity() {
             textSize = 19f
             setPadding(0, 0, 0, px(8))
         })
-        if (full) for (slot in 1..3) {
+        if (full) for (slot in 1..5) {
             val has = saves.hasState(slot)
             val card = box()
             card.addView(TextView(this).apply {
@@ -3267,7 +3297,7 @@ class GameActivity : ComponentActivity() {
         return text
     }
 
-    private fun loadingText(percent: Int) = "${config.title}\n\nPreparing game for first launch… $percent%"
+    private fun loadingText(percent: Int) = "${config.title}\n\nPreparando el juego por primera vez… $percent%"
 
     private fun showMessage(text: String, buttonLabel: String, onClick: () -> Unit) {
         clearMessage()

@@ -48,6 +48,8 @@ class TouchOverlay(
         val keyboard: Boolean = false,
         /** Sin cruz (novelas visuales: se juega tocando la pantalla). */
         val noDpad: Boolean = false,
+        /** Los botones de gatillo de la derecha se corren hacia la izquierda esta fraccion del ancho (para no tapar la pantalla tactil en miniatura de la 3DS). */
+        val rightShoulderInset: Float = 0f,
     )
 
     companion object {
@@ -234,7 +236,7 @@ class TouchOverlay(
             "3ds" -> Layout(
                 listOf(Face("X", X, 0f, -0.55f), Face("A", A, 0.55f, 0f), Face("B", B, 0f, 0.55f), Face("Y", Y, -0.55f, 0f)),
                 listOf("L" to L, "R" to R, "ZL" to L2, "ZR" to R2),
-                leftStick = true, rightStick = true, // stick derecho = stick C (New 3DS), ZL/ZR de la New 3DS
+                leftStick = true, rightStick = true, rightShoulderInset = 0.17f, // stick derecho = stick C (New 3DS), ZL/ZR de la New 3DS
             )
             "psp" -> Layout(
                 listOf(Face("△", X, 0f, -0.55f), Face("○", A, 0.55f, 0f), Face("✕", B, 0f, 0.55f), Face("□", Y, -0.55f, 0f)),
@@ -854,7 +856,7 @@ class TouchOverlay(
         } else layout.shoulders.forEachIndexed { i, (label, key) ->
             val left = i % 2 == 0
             val row = i / 2
-            val x = if (left) margin else w - margin - sw
+            val x = if (left) margin else w - margin - sw - w * layout.rightShoulderInset
             val y = margin + row * (sh + unit * 0.25f)
             controls += Control(label, key, RectF(x, y, x + sw, y + sh), false)
         }
