@@ -298,6 +298,7 @@ class LibraryActivity : GamepadActivity() {
         statusText = label("", 13f, Palette.SUBTLE)
         setContentView(scroll)
         applyBackground()
+        if (!MascotPrefs.guideSeen(this)) startActivity(Intent(this, OnboardingActivity::class.java))
     }
 
     override fun onResume() {
@@ -417,7 +418,10 @@ class LibraryActivity : GamepadActivity() {
 
     private fun draw(games: List<GameApp>) {
         content.removeAllViews()
-        content.addView(label("Mis juegos", 26f))
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(MascotView(this, dp(46)), LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(10) })
+        head.addView(label("Mis juegos", 26f))
+        content.addView(head)
         content.addView(label("Los juegos que creas aparecen aqui y se guarda una copia: puedes borrarlos del telefono y volver a instalarlos cuando quieras. Al actualizar RaineyWrapper, toca Actualizar juegos y luego Instalar juegos: se rehacen sin perder el juego ni tus partidas.", 13f, Palette.SUBTLE).apply { setPadding(0, dp(2), 0, dp(12)) })
 
         val old = games.filter { Library.outdated(this, it) }
@@ -425,6 +429,10 @@ class LibraryActivity : GamepadActivity() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         top.addView(button("+ Nuevo juego", primary = true) { startActivity(Intent(this, BrowserActivity::class.java)) },
             LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(10) })
+        top.addView(button("Mascota") { startActivity(Intent(this, MascotActivity::class.java)) },
+            LinearLayout.LayoutParams(0, dp(52), 0.8f).apply { marginEnd = dp(10) })
+        top.addView(button("Guía") { startActivity(Intent(this, OnboardingActivity::class.java)) },
+            LinearLayout.LayoutParams(0, dp(52), 0.6f))
         for (i in 0 until top.childCount) (top.getChildAt(i) as? android.widget.Button)?.let { compact(it) }
         content.addView(top)
 
